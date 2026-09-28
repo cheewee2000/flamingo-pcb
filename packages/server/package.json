@@ -16,6 +16,7 @@
   "dependencies": {
     "@flamingo/engine": "*",
     "@flamingo/fab": "*",
+    "@flamingo/panel": "*",
     "@flamingo/parts": "*",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "@resvg/resvg-js": "^2.6.2",
