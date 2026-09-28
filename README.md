@@ -145,11 +145,23 @@ JLCPCB's limits, estimates what it costs against the alternatives, and exports
 one fileset for the whole panel.
 
 ```bash
-node packages/server/dist/cli.js serve board.flamingo                       # panel view at /panel
-node packages/server/dist/cli.js serve board.flamingo --panel combo.flamingo-panel
+node packages/server/dist/cli.js serve combo.plamingo    # prints "Flamingo v0.1.0 serving …"
 ```
 
-A panel is a `.flamingo-panel` file stored next to the boards. It refers to each
+A panel file is served the way a board file is: one file, one server, its view
+at `http://localhost:4242` (`FLAMINGO_PORT` to change the port), the file
+created if it is missing. The server has the 23 panel tools at `/mcp` and no
+board tools; boards are edited in servers of their own, and the panel notices
+when one of its boards changes on disk.
+
+To have the board tools and the panel tools at one MCP endpoint, serve a board
+and name the panel. The panel view is then at `/panel`:
+
+```bash
+node packages/server/dist/cli.js serve board.flamingo --panel combo.plamingo
+```
+
+A panel is a `.plamingo` file stored next to the boards. It refers to each
 source board by relative path plus a content hash and never copies it, so a
 board edited after it was added marks the panel **stale** until
 `panel_refresh_boards` accepts the change. Every edit is an operation with
@@ -165,7 +177,7 @@ boards + quantities → quote_order → panel_apply_scenario → panel_check →
 
 | Group | Tool | What it does |
 | --- | --- | --- |
-| **File** | `panel_new` | Create an empty panel and save it as `<name>.flamingo-panel`. |
+| **File** | `panel_new` | Create an empty panel and save it as `<name>.plamingo`. |
 | | `panel_open` | Open a panel file. |
 | | `panel_save` | Save now (edits also autosave). |
 | | `panel_get_state` | Text summary: size, settings, boards and quantities, every instance, check and cost totals. |
@@ -242,14 +254,14 @@ and `FLAMINGO_PANEL_PRICES=off` to skip part price lookups.
 Every tool has a command that works on a panel file directly, no server needed:
 
 ```bash
-flamingo panel new combo.flamingo-panel --name combo
-flamingo panel add-board combo.flamingo-panel esp32.flamingo --key S --needed 1
-flamingo panel add-board combo.flamingo-panel breakout.flamingo --key M --needed 5
-flamingo panel quote combo.flamingo-panel
-flamingo panel apply-scenario combo.flamingo-panel merged-needed-x2
-flamingo panel check combo.flamingo-panel        # exit status 1 on errors
-flamingo panel screenshot combo.flamingo-panel --out combo.png
-flamingo panel export combo.flamingo-panel --out fab/combo
+flamingo panel new combo.plamingo --name combo
+flamingo panel add-board combo.plamingo esp32.flamingo --key S --needed 1
+flamingo panel add-board combo.plamingo breakout.flamingo --key M --needed 5
+flamingo panel quote combo.plamingo
+flamingo panel apply-scenario combo.plamingo merged-needed-x2
+flamingo panel check combo.plamingo        # exit status 1 on errors
+flamingo panel screenshot combo.plamingo --out combo.png
+flamingo panel export combo.plamingo --out fab/combo
 ```
 
 | Command | MCP tool |
@@ -279,12 +291,13 @@ it is for boards, and each command is a process of its own.
 
 ### Panel view
 
-`http://localhost:4242/panel` is a slicer-style view of the panel: the panel as
-the build plate, board instances as objects you select, drag, rotate and
-duplicate, a list of boards with counts and quantities, **Arrange** (`A`), a
-live cost estimate, the ranked scenarios, the check's findings, and an export
-button. It shares the panel with MCP: an edit made through either shows up in
-the other at once.
+The page of a panel server (`/`, or `/panel` on a board server) is a
+slicer-style view: the panel as the build plate, board instances as objects you
+select, drag, rotate and duplicate. The sidebar is three steps: the boards you
+need and how many; the ways to order them, cheapest first, the panel on the
+plate among them; and what is on the plate, with its counts, **Arrange** (`A`),
+cost, checks and export. It shares the panel with MCP: an edit made through
+either shows up in the other at once.
 
 A panel is started from the page: **Boards** lists the board files next to the
 panel, and picking one puts it on the plate. Each design has its own colour, on
