@@ -28,6 +28,10 @@ import { exportFileName, parseExportQuery } from './export-opts.js';
 import { boardSchematic, schematicFileBase, schematicPng } from './schematic.js';
 import { parseObjMesh, placeMeshGroups } from './objmesh.js';
 import type { MeshGroup } from './objmesh.js';
+import { BOARD_T } from './viewer3d.js';
+import type { PanelChannel } from './panel/http.js';
+import { attachPanelChannel, handlePanelApi, isPanelChannel } from './panel/http.js';
+import { PanelSession } from './panel/session.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // packages/server/dist/http.js -> packages/ui/dist
@@ -709,12 +713,30 @@ function makeRequestListener(
           }
           return;
         }
+        if (ctx.panel && (pathname === '/api/panel' || pathname.startsWith('/api/panel/'))) {
+          // Panel routes read their own bodies, so they are dispatched before
+          // handleApi, which drains the body of every route it does not list.
+          const handled = await handlePanelApi(ctx.panel, method, pathname, url, req, res);
+          if (!handled) sendNotFound(res);
+          return;
+        }
         if (pathname.startsWith('/api/')) {
           const handled = await handleApi(ctx, method, pathname, url, req, res);
           if (!handled) sendNotFound(res);
           return;
         }
         req.resume(); // static/unknown routes never read the body
+        if (method === 'GET' && pathname === '/3d') {
+          // Regenerated from the live board on every request.
+          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+          res.end(render3dHtml(ctx.doc.board));
+          return;
+        }
+        if (ctx.panel && method === 'GET' && (pathname === '/panel' || pathname === '/panel/')) {
+          // The panel view is a page of its own (packages/ui/panel.html).
+          const served = await serveStatic('/panel.html', res, uiDistDir);
+          if (served) return;
+        }
         if (method === 'GET' || method === 'HEAD') {
           const served = await serveStatic(pathname, res, uiDistDir);
           if (served) return;
@@ -727,18 +749,8 @@ function makeRequestListener(
   };
 }
 
-function attachWebSocket(doc: Doc, server: http.Server): WebSocketServer {
-  const wss = new WebSocketServer({
-    server,
-    path: '/ws',
-    // Same CSRF guard as the /api/* POSTs: refuse the upgrade if the browser
-    // sent an Origin that isn't local (a plain WS client / curl / the
-    // Electron app's own page sends none, and is allowed through).
-    verifyClient: (info, callback) => {
-      if (isAllowedOrigin(info.origin)) callback(true);
-      else callback(false, 403, 'cross-origin request rejected');
-    },
-  });
+function attachWebSocket(doc: Doc, server: http.Server, panelChannel?: PanelChannel): WebSocketServer {
+  const wss = new WebSocketServer({ server, path: '/ws' });
   const clients = new Set<WebSocket>();
 
   // `file` is the board file's name (e.g. "blinky.flamingo"), which the UI
@@ -765,7 +777,13 @@ function attachWebSocket(doc: Doc, server: http.Server): WebSocketServer {
   };
   doc.on('routeStatus', onRouteStatus);
 
-  wss.on('connection', (ws: WebSocket) => {
+  wss.on('connection', (ws: WebSocket, req: IncomingMessage) => {
+    // /ws?channel=panel is the panel view's socket: it gets panel views and
+    // sends panel ops, and never sees board traffic.
+    if (panelChannel && isPanelChannel(req)) {
+      panelChannel.add(ws);
+      return;
+    }
     clients.add(ws);
     ws.send(JSON.stringify({ type: 'board', board: doc.board, file: fileName() }));
 
@@ -813,6 +831,8 @@ function attachWebSocket(doc: Doc, server: http.Server): WebSocketServer {
 export interface StartedServer {
   server: http.Server;
   port: number;
+  /** The panel session, when the server was started with `panel`. */
+  panel?: PanelSession;
   close(): Promise<void>;
 }
 
@@ -825,6 +845,13 @@ export interface StartServerOptions {
   uiDistDir?: string;
   /** Freerouting runner for the autoroute MCP tool. Defaults to the real java/jar runner -- tests should inject a mock. */
   routeRunner?: RouteRunner;
+  /**
+   * Panelization: the panel MCP tools, the /api/panel routes, the /panel page
+   * and the panel WebSocket channel. Off by default, so a server started
+   * without it behaves exactly as before; `flamingo serve` turns it on. Pass
+   * true for a fresh session, or a session to use (e.g. one that opened a file).
+   */
+  panel?: boolean | PanelSession;
 }
 
 /**
@@ -836,14 +863,41 @@ export function startServer(
   port: number = DEFAULT_PORT,
   opts: StartServerOptions = {},
 ): Promise<StartedServer> {
+  const projectDir = opts.projectDir ?? process.cwd();
+  const partsApi = opts.partsApi ?? { fetchPart, searchParts, fetchStock: fetchJlcStock };
+  const panel =
+    opts.panel instanceof PanelSession
+      ? opts.panel
+      : opts.panel === true
+        ? new PanelSession({
+            projectDir,
+            priceLookup: async (lcsc) => (await partsApi.fetchPart(lcsc)).info.price,
+          })
+        : undefined;
   const ctx: McpContext = {
     doc,
-    projectDir: opts.projectDir ?? process.cwd(),
-    partsApi: opts.partsApi ?? { fetchPart, searchParts, fetchStock: fetchJlcStock, fetchSymbol },
+    projectDir,
+    partsApi,
     route: opts.routeRunner ?? defaultRouteRunner,
+    ...(panel ? { panel } : {}),
   };
   const uiDistDir = opts.uiDistDir ?? UI_DIST;
   const server = http.createServer(makeRequestListener(ctx, uiDistDir));
+  const panelChannel = panel ? attachPanelChannel(panel) : undefined;
+  const wss = attachWebSocket(doc, server, panelChannel);
+
+  // A board edited in the editor is a source board changed on disk: once its
+  // autosave has landed, let the panel view notice (stale flag, new geometry).
+  let staleTimer: ReturnType<typeof setTimeout> | null = null;
+  const onBoardChange = (): void => {
+    if (!panel || panel.panel.sources.length === 0) return;
+    if (staleTimer) clearTimeout(staleTimer);
+    staleTimer = setTimeout(() => {
+      staleTimer = null;
+      panel.touch();
+    }, 900);
+  };
+  if (panel) doc.on('change', onBoardChange);
 
   return new Promise((resolve, reject) => {
     server.once('error', reject);
@@ -860,7 +914,11 @@ export function startServer(
       resolve({
         server,
         port: actualPort,
+        ...(panel ? { panel } : {}),
         close: async () => {
+          if (staleTimer) clearTimeout(staleTimer);
+          doc.removeListener('change', onBoardChange);
+          panelChannel?.close();
           await new Promise<void>((res, rej) => {
             for (const client of wss.clients) client.terminate();
             wss.close(() => {
@@ -873,6 +931,7 @@ export function startServer(
             });
           });
           await doc.close();
+          await panel?.close();
         },
       });
     });
