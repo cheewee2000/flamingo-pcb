@@ -109,6 +109,7 @@ export { planZoneStitching } from './stitch.js';
 export type { RuleSet } from './drc/rules.js';
 export { RULESETS } from './drc/rules.js';
 export type { DrcViolation, CopperItem } from './drc/types.js';
+export type { DrcProgress } from './drc/drc.js';
 export { runDRC, buildCopperItems, groupFillRings } from './drc/drc.js';
 
 // Re-export schematic generation (a drawing made from the board's netlist)

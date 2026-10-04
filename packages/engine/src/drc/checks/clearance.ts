@@ -13,6 +13,7 @@ import type { Box, PolyGroup } from '../../geometry.js';
 import { DRC_EPSILON } from '../rules.js';
 import type { RuleSet } from '../rules.js';
 import type { CopperItem, DrcViolation } from '../types.js';
+import type { CheckProgress } from '../drc.js';
 
 /**
  * Distance between two copper items, honoring zone holes. When an item carries
@@ -70,66 +71,13 @@ function closestApproach(a: Point[], b: Point[]): Point {
   return at;
 }
 
-/** A pour island's rings as an edge list under a grid index. */
-interface ZoneIndex {
-  edges: [Point, Point][];
-  grid: BoxGrid;
-  box: Box;
-  outer0: Point;
+/** Vertices `itemDistance` has to walk for an item: a zone's every ring. */
+function vertexCount(it: CopperItem): number {
+  if (!it.group) return it.polygon.length;
+  return it.group.outer.length + it.group.holes.reduce((n, h) => n + h.length, 0);
 }
 
-function indexGroup(g: PolyGroup): ZoneIndex {
-  const edges: [Point, Point][] = [];
-  for (const ring of [g.outer, ...g.holes]) {
-    for (let i = 0; i < ring.length; i++) edges.push([ring[i], ring[(i + 1) % ring.length]]);
-  }
-  const grid = new BoxGrid(1);
-  edges.forEach(([p, q], i) =>
-    grid.insert(i, { minX: Math.min(p.x, q.x), minY: Math.min(p.y, q.y), maxX: Math.max(p.x, q.x), maxY: Math.max(p.y, q.y) }),
-  );
-  return { edges, grid, box: bboxOf(g.outer), outer0: g.outer[0] };
-}
-
-/** Even-odd +x ray cast through the indexed rings: is `p` in the island's solid? */
-function insideZone(z: ZoneIndex, p: Point): boolean {
-  let inside = false;
-  z.grid.query({ minX: p.x, minY: p.y, maxX: z.box.maxX, maxY: p.y }, (i) => {
-    const [a, b] = z.edges[i];
-    if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
-  });
-  return inside;
-}
-
-/**
- * Distance from simple polygon `poly` to a pour island (0 on overlap), same
- * contract as polyGroupDistance but only visiting island edges within
- * `reach` of `poly` -- Infinity when none are and there is no overlap.
- */
-function zoneDistance(poly: Point[], z: ZoneIndex, reach: number): { d: number; at: Point } {
-  const bb = bboxOf(poly);
-  let d = Infinity;
-  let at = poly[0];
-  z.grid.query({ minX: bb.minX - reach, minY: bb.minY - reach, maxX: bb.maxX + reach, maxY: bb.maxY + reach }, (i) => {
-    const [p, q] = z.edges[i];
-    for (let k = 0; k < poly.length; k++) {
-      const u = poly[k];
-      const v = poly[(k + 1) % poly.length];
-      const e = segToSegDistance(u, v, p, q);
-      if (e < d) {
-        d = e;
-        at = { x: (u.x + v.x + p.x + q.x) / 4, y: (u.y + v.y + p.y + q.y) / 4 };
-      }
-    }
-  });
-  if (d === 0) return { d, at };
-  // No boundary crossing: overlap iff poly sits in the solid, or the whole
-  // island sits inside poly.
-  if (insideZone(z, poly[0])) return { d: 0, at: poly[0] };
-  if (pointInPolygon(z.outer0, poly)) return { d: 0, at: z.outer0 };
-  return { d, at };
-}
-
-export function check(b: Board, rules: RuleSet, items: CopperItem[]): DrcViolation[] {
+export function check(b: Board, rules: RuleSet, items: CopperItem[], progress?: CheckProgress): DrcViolation[] {
   const violations: DrcViolation[] = [];
   const boxes = items.map((it) => bboxOf(it.polygon));
   // Candidate pairs come from a grid over item boxes grown by the largest
@@ -144,16 +92,12 @@ export function check(b: Board, rules: RuleSet, items: CopperItem[]): DrcViolati
     return z;
   };
 
-  for (let i = 0; i < items.length; i++) {
-    const bi = boxes[i];
-    const near: number[] = [];
-    grid.query({ minX: bi.minX - reach, minY: bi.minY - reach, maxX: bi.maxX + reach, maxY: bi.maxY + reach }, (j) => {
-      if (j > i) near.push(j);
-    });
-    near.sort((x, y) => x - y); // deterministic violation order
-    for (const j of near) {
-      const a = { it: items[i], bbox: bi };
-      const c = { it: items[j], bbox: boxes[j] };
+  // First the cheap filters, to find the pairs that need the exact distance.
+  const pairs: Array<{ i: number; j: number; required: number }> = [];
+  for (let i = 0; i < withBbox.length; i++) {
+    for (let j = i + 1; j < withBbox.length; j++) {
+      const a = withBbox[i];
+      const c = withBbox[j];
       if (a.it.layer !== c.it.layer) continue;
       // Same net is one conductor. Net '' (NC pads, holes) is never "the same
       // net" as another item -- only the same pad (identical ref) is.
@@ -175,27 +119,39 @@ export function check(b: Board, rules: RuleSet, items: CopperItem[]): DrcViolati
       ) {
         continue; // bbox prefilter: can't possibly be closer than `required`
       }
+      pairs.push({ i, j, required });
+    }
+  }
 
-      let d: number;
-      let at: Point | undefined;
-      if (a.it.group && c.it.group) {
-        d = itemDistance(a.it, c.it); // pour vs pour: rare, exact path
-      } else if (a.it.group || c.it.group) {
-        const [zi, other] = a.it.group ? [i, c.it] : [j, a.it];
-        ({ d, at } = zoneDistance(other.polygon, zoneOf(zi), required));
-      } else {
-        d = itemDistance(a.it, c.it);
+  // Progress counts work, not pairs: a pair touching a zone costs about the
+  // product of the two outlines' vertices, and those pairs take nearly all
+  // the time.
+  const vertices = progress ? items.map(vertexCount) : [];
+  const costOf = (p: { i: number; j: number }): number => 1 + vertices[p.i]! * vertices[p.j]!;
+  const total = progress ? pairs.reduce((n, p) => n + costOf(p), 0) : 0;
+  let spent = 0;
+  let reported = 0;
+
+  for (const { i, j, required } of pairs) {
+    const a = withBbox[i];
+    const c = withBbox[j];
+    if (progress) {
+      spent += costOf({ i, j });
+      if (spent - reported > total / 1000) {
+        reported = spent;
+        progress(spent / total);
       }
-      if (d < required - DRC_EPSILON) {
-        violations.push({
-          rule: 'clearance',
-          message:
-            `${a.it.kind} ${a.it.ref} (net "${a.it.net}") and ${c.it.kind} ${c.it.ref} ` +
-            `(net "${c.it.net}") on ${a.it.layer}: clearance ${d.toFixed(2)}mm is below required ${required.toFixed(2)}mm`,
-          at: at ?? closestApproach(a.it.polygon, c.it.polygon),
-          items: [a.it.ref, c.it.ref],
-        });
-      }
+    }
+    const d = itemDistance(a.it, c.it);
+    if (d < required - DRC_EPSILON) {
+      violations.push({
+        rule: 'clearance',
+        message:
+          `${a.it.kind} ${a.it.ref} (net "${a.it.net}") and ${c.it.kind} ${c.it.ref} ` +
+          `(net "${c.it.net}") on ${a.it.layer}: clearance ${d.toFixed(2)}mm is below required ${required.toFixed(2)}mm`,
+        at: closestApproach(a.it.polygon, c.it.polygon),
+        items: [a.it.ref, c.it.ref],
+      });
     }
   }
 
