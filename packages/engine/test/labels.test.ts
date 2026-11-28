@@ -198,6 +198,24 @@ describe('componentLabelPlacement - board-aware collision avoidance', () => {
     expect(naive.some((p) => !pointInPolygon(p, poly))).toBe(true);
   });
 
+  it('keeps a label out of a board hole inside the outline', () => {
+    // A landscape part just above a large non-plated hole: its default "below"
+    // label would be printed into the hole, which has no board under it.
+    const b = newBoard('t', 2);
+    const c = landscape('R1', { x: 10, y: 10 }); // below-label rect: y 8.3..9.3
+    b.components.push(c);
+    b.holes.push({ id: 'h1', at: { x: 10, y: 4 }, drill: 9, padDiameter: 9, plated: false }); // top at y 8.5
+    const naive = componentLabelRect(c);
+    expect(naive.some((p) => Math.hypot(p.x - 10, p.y - 4) < 4.5)).toBe(true);
+    const p = componentLabelPlacement(b, c);
+    expect(p.position).not.toBe('below');
+    const xs = componentLabelRect(b, c).map((q) => q.x);
+    const ys = componentLabelRect(b, c).map((q) => q.y);
+    const nx = Math.max(Math.min(...xs), Math.min(10, Math.max(...xs)));
+    const ny = Math.max(Math.min(...ys), Math.min(4, Math.max(...ys)));
+    expect(Math.hypot(nx - 10, ny - 4)).toBeGreaterThanOrEqual(4.5);
+  });
+
   it('gives two adjacent components non-overlapping label rects', () => {
     // Two landscape parts stacked close vertically: both default to "below",
     // which would collide. Label-label dodging must separate them.

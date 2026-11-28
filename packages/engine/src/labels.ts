@@ -25,7 +25,8 @@
  *  - With board context (`componentLabelPlacement(board, c)`), a whole-board
  *    greedy solve scores every candidate against three collision classes and
  *    picks the least-bad one (ties broken by candidate preference order):
- *      1. Any part of the label rect falling outside the board outline.
+ *      1. Any part of the label rect falling outside the board outline, or
+ *         over a board hole (no board there either).
  *      2. Overlap with ANY component's body box (courtyard rings, or pad
  *         outlines when there is no courtyard — every component, not just the
  *         label's own).
@@ -291,6 +292,18 @@ interface SolveContext {
    * a refdes label sitting on a hand-placed annotation ("VSYS" beside a test
    * point) is as unreadable as label-on-label, so they cost the same. */
   silkTexts: { top: BBox[]; bottom: BBox[] };
+  /** Board holes as circles (pad ring or slot length, whichever is larger): a
+   * label printed into a hole has no board under it, so it costs the same as
+   * one hanging off the outline. A large non-plated cutout inside the outline
+   * otherwise reads as the emptiest spot on the board. */
+  holes: { at: Point; r: number }[];
+}
+
+/** True when a rect and a circle share any area. */
+function rectHitsCircle(r: BBox, at: Point, radius: number): boolean {
+  const nx = Math.max(r.minX, Math.min(at.x, r.maxX));
+  const ny = Math.max(r.minY, Math.min(at.y, r.maxY));
+  return (nx - at.x) ** 2 + (ny - at.y) ** 2 < radius * radius;
 }
 
 /** Axis-aligned bbox of a rotated text rect (DRC's 0.6·height·len model). */
@@ -329,7 +342,11 @@ function buildSolveContext(board: Board): SolveContext {
     if (s.text.trim().length === 0) continue;
     silkTexts[s.layer === 'B.Silk' ? 'bottom' : 'top'].push(textBBox(s.at, s.rotation, s.text.length, s.height));
   }
-  return { outlinePoly, bodies, silkTexts };
+  const holes = (board.holes ?? []).map((h) => ({
+    at: h.at,
+    r: Math.max(h.drill, h.padDiameter, h.slotLength ?? 0) / 2,
+  }));
+  return { outlinePoly, bodies, silkTexts, holes };
 }
 
 /**
@@ -350,6 +367,7 @@ function candidateCost(
     for (const p of rectSamplePoints(rect)) if (!pointInPolygon(p, ctx.outlinePoly)) outside++;
     cost += W_OUTLINE * outside;
   }
+  for (const h of ctx.holes) if (rectHitsCircle(rect, h.at, h.r)) cost += W_OUTLINE;
   for (const body of ctx.bodies) {
     if (body.refdes === ownRefdes) continue; // never penalize the label's own body
     if (bboxOverlaps(rect, body.box)) cost += W_COMPONENT;
