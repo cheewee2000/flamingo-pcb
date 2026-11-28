@@ -547,16 +547,32 @@ export function fillZone(b: Board, zone: Zone): Point[][] {
 }
 
 /**
+ * Identity-keyed memo for fillAllZones. Safe because boards are handled
+ * immutably everywhere that matters: applyOp structuredClone()s the board on
+ * every op, so any content change yields a new object (= a cache miss), and
+ * callers treat the returned filled copy as read-only.
+ */
+const fillCache = new WeakMap<Board, Board>();
+
+/**
  * Return a copy of `b` with every zone's `fill` populated by `fillZone`.
- * `onZone`, if given, is called after each zone with how many are filled.
+ * `onZone`, if given, is called after each zone with how many are filled
+ * (once, with the total, when the memo already holds the answer).
  */
 export function fillAllZones(b: Board, onZone?: (done: number, total: number) => void): Board {
-  return {
+  const hit = fillCache.get(b);
+  if (hit) {
+    onZone?.(b.zones.length, b.zones.length);
+    return hit;
+  }
+  const filled = {
     ...b,
     zones: b.zones.map((z, i) => {
-      const filled = { ...z, fill: fillZone(b, z) };
+      const fz = { ...z, fill: fillZone(b, z) };
       onZone?.(i + 1, b.zones.length);
-      return filled;
+      return fz;
     }),
   };
+  fillCache.set(b, filled);
+  return filled;
 }

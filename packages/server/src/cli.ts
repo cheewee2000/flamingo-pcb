@@ -116,10 +116,19 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (command === 'import' && args[1]) {
+    const pcbFlag = args.indexOf('--pcb');
+    const pcbName = pcbFlag !== -1 ? args[pcbFlag + 1] : undefined;
+    const rest = args.slice(2).filter((a, i) => pcbFlag === -1 || (i + 2 !== pcbFlag && i + 2 !== pcbFlag + 1));
+    await importCmd(args[1], rest[0], pcbName);
+    return;
+  }
+
   if (command !== 'serve') {
     console.error(
       `Usage: flamingo serve [file.flamingo] [--panel file${PANEL_EXTENSION}]    the board editor, with a panel at /panel\n` +
-        `       flamingo serve <file${PANEL_EXTENSION}>    the panel view\n\n${PANEL_USAGE}`,
+        `       flamingo serve <file${PANEL_EXTENSION}>    the panel view\n` +
+        `       flamingo import <project.epro> [out.flamingo] [--pcb name]\n\n${PANEL_USAGE}`,
     );
     process.exitCode = 1;
     return;

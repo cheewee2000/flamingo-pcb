@@ -51,6 +51,8 @@ import { checkStock, stockCheckEnabled } from './stock.js';
 import { exportStep } from './step.js';
 import { registerPanelTools } from './panel/mcp.js';
 import type { PanelSession } from './panel/session.js';
+import { boardSchematic, schematicFileBase, schematicPng, schematicSummary } from './schematic.js';
+import { importEpro } from './import/epro.js';
 
 /**
  * Parts API injected into the MCP context so tests can supply a mock (no

@@ -182,7 +182,7 @@ boards + quantities → quote_order → panel_apply_scenario → panel_check →
 
 ### Panel MCP tools
 
-24 tools, served at the same `/mcp` endpoint as the 37 board tools:
+24 tools, served at the same `/mcp` endpoint as the 40 board tools:
 
 | Group | Tool | What it does |
 | --- | --- | --- |

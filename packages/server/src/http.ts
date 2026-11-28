@@ -16,7 +16,7 @@ import { extractModel3d, fetchJlcStock, fetchPart, fetchSymbol, readCache, searc
 import { runAutorouteBroadcast } from './autoroute.js';
 import { Doc } from './document.js';
 import type { BoardMcpContext, McpContext, PartsApi } from './mcp.js';
-import { boardSearchRoots, createMcpServer, runDrcWithStock } from './mcp.js';
+import { boardSearchRoots, createMcpServer, runDrcWithStock, symbolLoader } from './mcp.js';
 import type { RouteRunner } from './route.js';
 import { defaultRouteRunner } from './route.js';
 import type { ScreenshotOpts } from './screenshot.js';
@@ -28,7 +28,6 @@ import { exportFileName, parseExportQuery } from './export-opts.js';
 import { boardSchematic, schematicFileBase, schematicPng } from './schematic.js';
 import { parseObjMesh, placeMeshGroups } from './objmesh.js';
 import type { MeshGroup } from './objmesh.js';
-import { BOARD_T } from './viewer3d.js';
 import type { PanelChannel } from './panel/http.js';
 import { attachPanelChannel, handlePanelApi, isPanelChannel } from './panel/http.js';
 import { partLookupFrom } from './panel/parts.js';
@@ -770,12 +769,6 @@ function makeRequestListener(
           return;
         }
         req.resume(); // static/unknown routes never read the body
-        if (method === 'GET' && pathname === '/3d') {
-          // Regenerated from the live board on every request.
-          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-          res.end(render3dHtml(ctx.doc.board));
-          return;
-        }
         if (ctx.panel && method === 'GET' && (pathname === '/panel' || pathname === '/panel/')) {
           // The panel view is a page of its own (packages/ui/panel.html).
           const served = await serveStatic('/panel.html', res, uiDistDir);
@@ -928,7 +921,7 @@ export function startServer(
   opts: StartServerOptions = {},
 ): Promise<StartedServer> {
   const projectDir = opts.projectDir ?? process.cwd();
-  const partsApi = opts.partsApi ?? { fetchPart, searchParts, fetchStock: fetchJlcStock };
+  const partsApi = opts.partsApi ?? { fetchPart, searchParts, fetchStock: fetchJlcStock, fetchSymbol };
   const panel =
     opts.panel instanceof PanelSession
       ? opts.panel
@@ -949,7 +942,6 @@ export function startServer(
   const uiDistDir = opts.uiDistDir ?? UI_DIST;
   const server = http.createServer(makeRequestListener(ctx, uiDistDir));
   const panelChannel = panel ? attachPanelChannel(panel) : undefined;
-  const wss = attachWebSocket(doc, server, panelChannel);
 
   // A board edited in the editor is a source board changed on disk: about when
   // its autosave lands, let the panel view notice (stale flag, new geometry).
@@ -974,7 +966,7 @@ export function startServer(
       // throws "unhandled 'error' event" *inside* the emit, so a listen
       // failure (EADDRINUSE) would crash uncaught before `reject` ever ran.
       // Late attach also keeps a failed listen from leaking doc listeners.
-      const wss = attachWebSocket(doc, server);
+      const wss = attachWebSocket(doc, server, panelChannel);
       const addr = server.address();
       const actualPort = typeof addr === 'object' && addr !== null ? addr.port : port;
       resolve({
