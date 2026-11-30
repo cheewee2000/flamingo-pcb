@@ -14,7 +14,7 @@ import type {
   SilkItem,
   Zone,
 } from '../src/index.js';
-import { runDRC, RULESETS, parseBoard, fillAllZones, padOutline, silkClearanceRegions } from '../src/index.js';
+import { runDRC, runDrcAdvisories, RULESETS, parseBoard, fillAllZones, padOutline, silkClearanceRegions } from '../src/index.js';
 
 // ---------------------------------------------------------------------------
 // Fixture helpers
@@ -346,7 +346,7 @@ describe('runDRC', () => {
     expect(Math.max(...front[0]!.map((p) => p.y))).toBeCloseTo(padMaxY + 0.15, 2);
   });
 
-  it('silk-over-pad: TEXT over a pad, or inside its clearance, is reported (it would be clipped unreadable)', () => {
+  it('silk-over-pad: TEXT over a pad is a violation; text only inside its clearance is a non-gating advisory', () => {
     const on = base();
     on.components.push(makeComponent('R1', { x: 0, y: 0 }, [smdPad('1', 'top', { x: 0, y: 0 })]));
     on.silk.push({ id: 'T1', layer: 'F.Silk', at: { x: 0, y: 0 }, text: 'X', height: 0.8, rotation: 0 });
@@ -359,7 +359,12 @@ describe('runDRC', () => {
     near.components.push(makeComponent('R1', { x: 0, y: 0 }, [smdPad('1', 'top', { x: 0, y: 0 })]));
     const padEdge = Math.max(...padOutline(near.components[0]!, near.components[0]!.footprint.pads[0]!).map((p) => p.y));
     near.silk.push({ id: 'T2', layer: 'F.Silk', at: { x: 0, y: padEdge + 0.1 + 0.4 }, text: 'X', height: 0.8, rotation: 0 });
-    expect(violationsOf(near, 'silk-over-pad').some((v) => v.items.includes('T2'))).toBe(true);
+    expect(violationsOf(near, 'silk-over-pad')).toHaveLength(0);
+    const advisories = runDrcAdvisories(near);
+    expect(advisories.map((v) => v.rule)).toEqual(['silk-near-pad']);
+    expect(advisories[0]!.items).toEqual(['T2', 'R1.1']);
+    // Text on the pad is the violation alone, not also an advisory.
+    expect(runDrcAdvisories(on)).toHaveLength(0);
   });
 
   it('silk-over-pad: a silk line clear of every pad does NOT violate', () => {

@@ -39,6 +39,7 @@ import {
   ratsnest,
   rubberBandReshape,
   runDRC,
+  runDrcAdvisories,
   tracksAtPad,
   svgToSilk,
   localizeSilkContents,
@@ -218,23 +219,25 @@ function formatDrcReport(violations: DrcViolation[]): string {
 
 /**
  * Geometry DRC plus the JLCPCB stock check. Stock-out findings join the
- * gating violation list; low/unknown-stock findings come back separately as
- * non-gating advisories. FLAMINGO_STOCK_CHECK=off skips the stock half.
+ * gating violation list. Non-gating advisories come back separately: silk
+ * text trimmed by a pad's clearance, then low/unknown stock.
+ * FLAMINGO_STOCK_CHECK=off skips the stock half.
  */
 export async function runDrcWithStock(
   ctx: McpContext,
   board: Board,
 ): Promise<{ violations: DrcViolation[]; advisories: DrcViolation[] }> {
   const violations = runDRC(board);
-  if (!stockCheckEnabled()) return { violations, advisories: [] };
+  const advisories = runDrcAdvisories(board);
+  if (!stockCheckEnabled()) return { violations, advisories };
   const stock = await checkStock(board, (lcsc) => ctx.partsApi.fetchStock(lcsc));
-  return { violations: [...violations, ...stock.violations], advisories: stock.advisories };
+  return { violations: [...violations, ...stock.violations], advisories: [...advisories, ...stock.advisories] };
 }
 
 function formatStockAdvisories(advisories: DrcViolation[]): string {
   if (advisories.length === 0) return '';
   return (
-    `\n\nStock advisories (informational, never block export):\n` +
+    `\n\nAdvisories (informational, never block export):\n` +
     advisories.map((v) => `[${v.rule}] ${v.message} — items: ${v.items.join(', ')}`).join('\n')
   );
 }
@@ -1400,7 +1403,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
     'run_drc',
     {
       description:
-        'Run design rule checks (DRC) against the current board using the fab ruleset matching its layer count (JLCPCB 2/4/6-layer capabilities). Copper zones are filled on a working copy first, so the check sees exactly what export_fab gates on. Checks clearance, track width, drill/annular/via-diameter minimums, copper-to-edge, keepouts, hole-to-hole spacing, courtyard overlap, silk-over-pad, unconnected nets, and outline issues. Also checks live JLCPCB assembly stock for every placed part: a part with less stock than the board needs is a gating stock-out violation, while low-stock (<100 boards buildable) and unknown-stock findings are reported as non-gating advisories (set FLAMINGO_STOCK_CHECK=off to skip). Returns a report of violations (an empty report means the board is DRC-clean) -- violations are reported as data, not a tool error.',
+        'Run design rule checks (DRC) against the current board using the fab ruleset matching its layer count (JLCPCB 2/4/6-layer capabilities). Copper zones are filled on a working copy first, so the check sees exactly what export_fab gates on. Checks clearance, track width, drill/annular/via-diameter minimums, copper-to-edge, keepouts, hole-to-hole spacing, courtyard overlap, silk-over-pad (silk text on a pad), unconnected nets, and outline issues. Silk text that only reaches the 0.15mm clearance around a pad, where silk is trimmed, is a non-gating silk-near-pad advisory. Also checks live JLCPCB assembly stock for every placed part: a part with less stock than the board needs is a gating stock-out violation, while low-stock (<100 boards buildable) and unknown-stock findings are reported as non-gating advisories (set FLAMINGO_STOCK_CHECK=off to skip). Returns a report of violations (an empty report means the board is DRC-clean) -- violations are reported as data, not a tool error.',
       inputSchema: {},
     },
     async () => {

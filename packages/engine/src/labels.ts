@@ -319,8 +319,8 @@ function buildSolveContext(board: Board): SolveContext {
     }
   }
   const bodies: SolveContext['bodies'] = [];
-  // DRC flags a label that reaches within `silkToPad` of a pad (silk is clipped
-  // there). `clip` is the body grown until label margin + growth clears that;
+  // DRC notes a label that reaches within `silkToPad` of a pad (silk is clipped
+  // there; a silk-near-pad advisory). `clip` is the body grown until label margin + growth clears that;
   // the extra 0.01 keeps an exact tie on the clear side.
   const padClear = Math.max(0, (RULESETS[board.rules]?.silkToPad ?? 0) - SCORE_PAD) + 0.01;
   const silkTexts: SolveContext['silkTexts'] = { top: [], bottom: [] };

@@ -5,7 +5,9 @@
  * at fab output and in every renderer (silkclip.ts), so silk can never reach
  * the copper. Outlines, lines and artwork losing a sliver to that clip is
  * harmless and not reported. Text is: a label with letters erased by a pad is
- * unreadable, so a text box that touches a pad's clearance zone is flagged.
+ * unreadable, so a text box that touches a pad is a violation (`check`). Text
+ * that only reaches the clearance band around a pad loses a sliver of one
+ * edge; that is a non-gating advisory (`clipAdvisories`).
  *
  * Approximations (documented, not exact stroke geometry):
  *  - line/arc silk items are approximated by a rectangle stroking the
@@ -172,29 +174,58 @@ function centroid(poly: Point[]): Point {
   return { x: x / poly.length, y: y / poly.length };
 }
 
-export function check(b: Board, rules: RuleSet, items: CopperItem[]): DrcViolation[] {
+/** Rule name of the non-gating findings {@link clipAdvisories} returns. */
+export const SILK_NEAR_PAD_RULE = 'silk-near-pad';
+
+interface TextPadHit {
+  shape: SilkShape;
+  pad: CopperItem;
+}
+
+/** Every (text box, same-side pad) pair that intersects, with pads grown by `grow` mm. */
+function textPadHits(b: Board, items: CopperItem[], grow: number): TextPadHit[] {
   const shapes = buildSilkShapes(b).filter((sh) => sh.text);
-  // A text box is clipped when it reaches into the pad's clearance zone, so
-  // test against the pad grown by silkToPad (a square grow is close enough).
-  const grow = rules.silkToPad ?? 0;
   const padItems = items
     .filter((i) => i.kind === 'pad' && (i.layer === 'F.Cu' || i.layer === 'B.Cu'))
-    .map((i) => ({ ...i, polygon: growPoly(i.polygon, grow) }));
-
-  const violations: DrcViolation[] = [];
+    .map((i) => (grow > 0 ? { ...i, polygon: growPoly(i.polygon, grow) } : i));
+  const hits: TextPadHit[] = [];
   for (const shape of shapes) {
     for (const pad of padItems) {
       const padSide: 'top' | 'bottom' = pad.layer === 'F.Cu' ? 'top' : 'bottom';
       if (padSide !== shape.side) continue;
-      if (polyIntersects(shape.poly, pad.polygon) && !insideAHole(pad.polygon, shape.holes)) {
-        violations.push({
-          rule: 'silk-over-pad',
-          message: `Silkscreen text (${shape.ref}) overlaps pad ${pad.ref} (net "${pad.net}") on ${pad.layer} and would be clipped`,
-          at: centroid(pad.polygon),
-          items: [shape.ref, pad.ref],
-        });
-      }
+      if (polyIntersects(shape.poly, pad.polygon) && !insideAHole(pad.polygon, shape.holes)) hits.push({ shape, pad });
     }
   }
-  return violations;
+  return hits;
+}
+
+/** Gating: text whose box touches the pad itself. */
+export function check(b: Board, _rules: RuleSet, items: CopperItem[]): DrcViolation[] {
+  return textPadHits(b, items, 0).map(({ shape, pad }) => ({
+    rule: 'silk-over-pad',
+    message: `Silkscreen text (${shape.ref}) overlaps pad ${pad.ref} (net "${pad.net}") on ${pad.layer} and would be clipped`,
+    at: centroid(pad.polygon),
+    items: [shape.ref, pad.ref],
+  }));
+}
+
+/**
+ * Non-gating: text that stays off the pad but reaches into the `silkToPad`
+ * band around it, where the fab output erases silk. The text loses at most
+ * that band's width from one edge (a square grow is close enough), so it is
+ * worth a look and not worth refusing an export over.
+ */
+export function clipAdvisories(b: Board, rules: RuleSet, items: CopperItem[]): DrcViolation[] {
+  const grow = rules.silkToPad ?? 0;
+  if (grow <= 0) return [];
+  const key = (h: TextPadHit): string => `${h.shape.ref}\u0000${h.shape.side}\u0000${h.pad.ref}`;
+  const onPad = new Set(textPadHits(b, items, 0).map(key));
+  return textPadHits(b, items, grow)
+    .filter((h) => !onPad.has(key(h)))
+    .map(({ shape, pad }) => ({
+      rule: SILK_NEAR_PAD_RULE,
+      message: `Silkscreen text (${shape.ref}) is within ${grow} mm of pad ${pad.ref} (net "${pad.net}") on ${pad.layer}; its edge is trimmed there`,
+      at: centroid(pad.polygon),
+      items: [shape.ref, pad.ref],
+    }));
 }

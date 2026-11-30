@@ -20,7 +20,7 @@ import { check as copperToEdgeCheck } from './checks/copperToEdge.js';
 import { check as keepoutCheck } from './checks/keepout.js';
 import { check as holeToHoleCheck } from './checks/holeToHole.js';
 import { check as courtyardOverlapCheck } from './checks/courtyardOverlap.js';
-import { check as silkOverPadCheck } from './checks/silkOverPad.js';
+import { check as silkOverPadCheck, clipAdvisories as silkClipAdvisories } from './checks/silkOverPad.js';
 import { check as unconnectedCheck } from './checks/unconnected.js';
 import { check as outlineCheck } from './checks/outline.js';
 import { check as bomCommentCheck } from './checks/bomComment.js';
@@ -109,6 +109,14 @@ const CHECKS: CheckFn[] = [
   outlineCheck,
   bomCommentCheck,
 ];
+
+/**
+ * Findings worth a look that never gate an export: silk text that reaches the
+ * clearance band around a pad without touching the pad.
+ */
+export function runDrcAdvisories(b: Board): DrcViolation[] {
+  return silkClipAdvisories(b, RULESETS[b.rules], buildCopperItems(b));
+}
 
 /** Run every DRC check against `b` and concatenate their violations. */
 export function runDRC(b: Board): DrcViolation[] {
