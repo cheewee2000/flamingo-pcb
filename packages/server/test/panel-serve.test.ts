@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -147,7 +147,9 @@ describe('flamingo serve <file.flamboyance>', () => {
   let child: ChildProcess | undefined;
 
   beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'flamingo-panel-serve-cli-'));
+    // realpath: on macOS the temp dir is a symlink (/var -> /private/var) and
+    // the server reports the resolved path.
+    dir = await realpath(await mkdtemp(join(tmpdir(), 'flamingo-panel-serve-cli-')));
   });
 
   afterEach(async () => {
