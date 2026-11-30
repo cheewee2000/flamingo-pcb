@@ -51,6 +51,11 @@ import type { BoardSpec } from './lib/reference-boards.js';
 // run_drc would look every part up in JLCPCB's parts library. This script
 // stays off jlcpcb.com altogether unless the caller asks for the stock check.
 process.env.FLAMINGO_STOCK_CHECK ??= 'off';
+// The same goes for the quote's price and Standard-only lookup: with it on,
+// the result depends on what the library says that day (the ESP32 module is
+// Standard only, and these small panels are under Standard PCBA's minimum
+// size, so nothing could be priced).
+process.env.FLAMINGO_PANEL_PRICES ??= 'off';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const OUT_DIR = join(here, '..', '..', '..', '.superpowers', 'sdd', 'e2e-panel');
