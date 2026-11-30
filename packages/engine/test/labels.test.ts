@@ -216,6 +216,17 @@ describe('componentLabelPlacement - board-aware collision avoidance', () => {
     expect(Math.hypot(nx - 10, ny - 4)).toBeGreaterThanOrEqual(4.5);
   });
 
+  it('treats a slot as its own shape, not a circle as wide as the slot is long', () => {
+    // A 3 x 49 mm slot along x (y 2.5..5.5), 22 mm below R1's default label.
+    // A 49 mm circle on the slot's centre would reach y 28.5 and take in that
+    // label, while the candidates above and beside the part fall outside it.
+    const b = newBoard('t', 2);
+    const c = landscape('R1', { x: 10, y: 29.5 }); // below-label rect: y 27.8..28.8
+    b.components.push(c);
+    b.holes.push({ id: 's1', at: { x: 10, y: 4 }, drill: 3, padDiameter: 3, plated: false, slotLength: 49 });
+    expect(componentLabelPlacement(b, c).position).toBe('below');
+  });
+
   it('gives two adjacent components non-overlapping label rects', () => {
     // Two landscape parts stacked close vertically: both default to "below",
     // which would collide. Label-label dodging must separate them.

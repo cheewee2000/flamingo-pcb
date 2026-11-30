@@ -56,11 +56,14 @@
 import type { Board, ComponentInst, Point } from './types.js';
 import {
   bboxOf,
+  capsulePolygon,
   componentTransformPoints,
   componentTransformRotation,
+  holeSlotCenterline,
   padOutline,
   outlineToPolygon,
   pointInPolygon,
+  polyIntersects,
 } from './geometry.js';
 
 /** Refdes label text height in mm (unchanged project-wide convention). */
@@ -292,18 +295,11 @@ interface SolveContext {
    * a refdes label sitting on a hand-placed annotation ("VSYS" beside a test
    * point) is as unreadable as label-on-label, so they cost the same. */
   silkTexts: { top: BBox[]; bottom: BBox[] };
-  /** Board holes as circles (pad ring or slot length, whichever is larger): a
-   * label printed into a hole has no board under it, so it costs the same as
-   * one hanging off the outline. A large non-plated cutout inside the outline
-   * otherwise reads as the emptiest spot on the board. */
-  holes: { at: Point; r: number }[];
-}
-
-/** True when a rect and a circle share any area. */
-function rectHitsCircle(r: BBox, at: Point, radius: number): boolean {
-  const nx = Math.max(r.minX, Math.min(at.x, r.maxX));
-  const ny = Math.max(r.minY, Math.min(at.y, r.maxY));
-  return (nx - at.x) ** 2 + (ny - at.y) ** 2 < radius * radius;
+  /** Board holes as polygons (a circle, or a slot's capsule, out to the pad
+   * ring): a label printed into a hole has no board under it, so it costs the
+   * same as one hanging off the outline. A large non-plated cutout inside the
+   * outline otherwise reads as the emptiest spot on the board. */
+  holes: Point[][];
 }
 
 /** Axis-aligned bbox of a rotated text rect (DRC's 0.6·height·len model). */
@@ -342,10 +338,10 @@ function buildSolveContext(board: Board): SolveContext {
     if (s.text.trim().length === 0) continue;
     silkTexts[s.layer === 'B.Silk' ? 'bottom' : 'top'].push(textBBox(s.at, s.rotation, s.text.length, s.height));
   }
-  const holes = (board.holes ?? []).map((h) => ({
-    at: h.at,
-    r: Math.max(h.drill, h.padDiameter, h.slotLength ?? 0) / 2,
-  }));
+  const holes = (board.holes ?? []).map((h) => {
+    const { start, end } = holeSlotCenterline(h);
+    return capsulePolygon(start, end, Math.max(h.drill, h.padDiameter) / 2);
+  });
   return { outlinePoly, bodies, silkTexts, holes };
 }
 
@@ -367,7 +363,18 @@ function candidateCost(
     for (const p of rectSamplePoints(rect)) if (!pointInPolygon(p, ctx.outlinePoly)) outside++;
     cost += W_OUTLINE * outside;
   }
-  for (const h of ctx.holes) if (rectHitsCircle(rect, h.at, h.r)) cost += W_OUTLINE;
+  if (ctx.holes.length > 0) {
+    const corners = [
+      { x: rect.minX, y: rect.minY },
+      { x: rect.maxX, y: rect.minY },
+      { x: rect.maxX, y: rect.maxY },
+      { x: rect.minX, y: rect.maxY },
+    ];
+    // ponytail: hole edges are tessellated, so a label can sit a chord error
+    // inside the true edge; SCORE_PAD covers it. Exact rect-to-capsule distance
+    // if labels ever need to hug a hole.
+    for (const h of ctx.holes) if (polyIntersects(corners, h)) cost += W_OUTLINE;
+  }
   for (const body of ctx.bodies) {
     if (body.refdes === ownRefdes) continue; // never penalize the label's own body
     if (bboxOverlaps(rect, body.box)) cost += W_COMPONENT;
