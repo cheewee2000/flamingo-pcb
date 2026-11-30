@@ -227,6 +227,25 @@ describe('componentLabelPlacement - board-aware collision avoidance', () => {
     expect(componentLabelPlacement(b, c).position).toBe('below');
   });
 
+  it('stays in a hole rather than move onto a neighbour', () => {
+    // R1 sits above a large hole and is boxed in on the other three sides. A
+    // label in the hole is lost; a label on a neighbour's pads fails DRC
+    // (silk-over-pad), so the hole is the lesser fault.
+    const box = (minX: number, minY: number, maxX: number, maxY: number): Point[] => [
+      { x: minX, y: minY },
+      { x: maxX, y: minY },
+      { x: maxX, y: maxY },
+      { x: minX, y: maxY },
+    ];
+    const wall = (refdes: string, r: Point[]): ComponentInst =>
+      comp(refdes, { x: 0, y: 0 }, [], { footprintOverrides: { courtyard: [r] }, label: { hidden: true } });
+    const b = newBoard('t', 2);
+    const c = landscape('R1', { x: 10, y: 10 });
+    b.components.push(c, wall('U1', box(-20, -20, 8.6, 40)), wall('U2', box(11.4, -20, 40, 40)), wall('U3', box(-20, 10.6, 40, 40)));
+    b.holes.push({ id: 'h1', at: { x: 10, y: 4 }, drill: 9, padDiameter: 9, plated: false });
+    expect(componentLabelPlacement(b, c).position).toBe('below');
+  });
+
   it('gives two adjacent components non-overlapping label rects', () => {
     // Two landscape parts stacked close vertically: both default to "below",
     // which would collide. Label-label dodging must separate them.
