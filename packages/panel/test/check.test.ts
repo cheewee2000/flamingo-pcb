@@ -256,6 +256,21 @@ describe('checkPanel: sources and stackup', () => {
     expect(find(checkPanel(bare, [two], LIMITS), 'no-instances').message).toContain('is bare');
   });
 
+  it('names the parts with no LCSC number that a populated board would leave unplaced', () => {
+    const board = plainBoard('alpha', 30, 20);
+    const r1 = board.components[0]!;
+    board.components.push(
+      { ...r1, refdes: 'U7', lcsc: '', at: { x: 5, y: 5 } },
+      { ...r1, refdes: 'TP1', lcsc: '', at: { x: 8, y: 5 }, fields: { ...r1.fields, dnp: true } },
+    );
+    const a = resolved('A', board);
+    const issue = find(checkPanel(panelOf([a], [['A', 0, 7]]), [a], LIMITS), 'no-lcsc');
+    expect(issue).toMatchObject({ severity: 'warning', sources: ['A'], data: { refdes: ['U7'] } });
+    // A bare instance places nothing, so there is nothing to warn about.
+    const bare = checkPanel(panelOf([a], [['A', 0, 7, { populate: false }]]), [a], LIMITS);
+    expect(codes(bare)).not.toContain('no-lcsc');
+  });
+
   it('an empty panel is only an info', () => {
     const issues = checkPanel(panelOf([two], []), [two], LIMITS);
     expect(codes(issues, 'error')).toEqual([]);

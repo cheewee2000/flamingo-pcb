@@ -999,6 +999,35 @@ describe('MCP endpoint', () => {
       expect(text).toContain('stock-out');
     });
 
+    it('run_drc and export_fab name a part left out of the BOM for lack of an LCSC number', async () => {
+      await makeCleanRoutedBoard();
+      const r1 = doc.board.components.find((c) => c.refdes === 'R1')!;
+      // A real part still waiting for its LCSC number, well clear of R1 and R2.
+      const placed = doc.apply({
+        op: 'placeComponent',
+        refdes: 'U7',
+        lcsc: '',
+        footprint: r1.footprint,
+        at: { x: 30, y: 15 },
+        rotation: 0,
+        side: 'top',
+        fields: {},
+      } as Parameters<typeof doc.apply>[0]);
+      expect('error' in placed ? placed.error : undefined).toBeUndefined();
+
+      const drc = textOf((await client.callTool({ name: 'run_drc', arguments: {} })) as any);
+      expect(drc).toContain('DRC clean: 0 violations.');
+      expect(drc).toContain('[bom-no-lcsc]');
+      expect(drc).toContain('U7');
+
+      const result = await client.callTool({ name: 'export_fab', arguments: {} });
+      expect(result.isError).toBeFalsy();
+      const text = textOf(result as any);
+      expect(text).toContain('[bom-no-lcsc]');
+      expect(text).toContain('U7');
+      expect(await readFile(join(projectDir, 'fab', 'bom.csv'), 'utf8')).not.toContain('U7');
+    });
+
     it('export_fab succeeds with a stock-low advisory reported but not gating', async () => {
       mockStocks.C25804 = 150;
       await makeCleanRoutedBoard();

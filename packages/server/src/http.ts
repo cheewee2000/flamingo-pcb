@@ -9,7 +9,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { Board, Op } from '@flamingo/engine';
-import { fillAllZones, parseBoard, renderSVG } from '@flamingo/engine';
+import { fillAllZones, NO_LCSC_RULE, parseBoard, renderSVG } from '@flamingo/engine';
 import { generateBOM, generateCPL, generateGerbers, zipFiles } from '@flamingo/fab';
 import type { Model3d } from '@flamingo/parts';
 import { extractModel3d, fetchJlcStock, fetchPart, fetchSymbol, readCache, searchParts } from '@flamingo/parts';
@@ -605,9 +605,13 @@ async function handleApi(
       files.set('cpl.csv', generateCPL(doc.board));
       files.set('board.render.svg', renderSVG(filled));
       const fileName = `${doc.board.name.replace(/[^\w.-]+/g, '_') || 'board'}-fab.zip`;
+      // Parts left out of the BOM and CPL for lack of an LCSC number ride
+      // along in a header, so the page can say so beside "Exported".
+      const noLcsc = advisories.find((a) => a.rule === NO_LCSC_RULE);
       res.writeHead(200, {
         'content-type': 'application/zip',
         'content-disposition': `attachment; filename="${fileName}"`,
+        ...(noLcsc ? { 'x-flamingo-no-lcsc': encodeURIComponent(noLcsc.items.join(', ')) } : {}),
       });
       res.end(zipFiles(files));
     } catch (err) {

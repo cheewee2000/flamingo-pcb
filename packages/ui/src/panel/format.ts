@@ -115,6 +115,7 @@ export const ISSUE_TITLE: Record<IssueCode, string> = {
   'rail-features': 'Fiducials or tooling holes',
   'rails-required': 'No rails',
   'no-instances': 'Needed board not on panel',
+  'no-lcsc': 'Parts with no LCSC number',
   'silk-divider-designs': 'Too many designs',
   'silk-divider-shape': 'Not a plain rectangle',
   'v-cut-shape': 'Not a rectangle for V-cut',

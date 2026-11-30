@@ -37,6 +37,7 @@ import {
   parseBoard,
   ratsnest,
   rubberBandReshape,
+  missingLcscAdvisory,
   runDRC,
   tracksAtPad,
 } from '@flamingo/engine';
@@ -205,22 +206,25 @@ function formatDrcReport(violations: DrcViolation[]): string {
 /**
  * Geometry DRC plus the JLCPCB stock check. Stock-out findings join the
  * gating violation list; low/unknown-stock findings come back separately as
- * non-gating advisories. FLAMINGO_STOCK_CHECK=off skips the stock half.
+ * non-gating advisories, after the one naming parts left out of the BOM and
+ * CPL for lack of an LCSC number. FLAMINGO_STOCK_CHECK=off skips the stock half.
  */
 export async function runDrcWithStock(
   ctx: McpContext,
   board: Board,
 ): Promise<{ violations: DrcViolation[]; advisories: DrcViolation[] }> {
   const violations = runDRC(board);
-  if (!stockCheckEnabled()) return { violations, advisories: [] };
+  const noLcsc = missingLcscAdvisory(board);
+  const advisories = noLcsc ? [noLcsc] : [];
+  if (!stockCheckEnabled()) return { violations, advisories };
   const stock = await checkStock(board, (lcsc) => ctx.partsApi.fetchStock(lcsc));
-  return { violations: [...violations, ...stock.violations], advisories: stock.advisories };
+  return { violations: [...violations, ...stock.violations], advisories: [...advisories, ...stock.advisories] };
 }
 
 function formatStockAdvisories(advisories: DrcViolation[]): string {
   if (advisories.length === 0) return '';
   return (
-    `\n\nStock advisories (informational, never block export):\n` +
+    `\n\nAdvisories (informational, never block export):\n` +
     advisories.map((v) => `[${v.rule}] ${v.message} — items: ${v.items.join(', ')}`).join('\n')
   );
 }

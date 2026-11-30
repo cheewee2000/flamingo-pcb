@@ -10,7 +10,7 @@
  */
 
 import type { Board, Point } from '@flamingo/engine';
-import { allHoles, padWorld, polyIntersects, RULESETS } from '@flamingo/engine';
+import { allHoles, padWorld, polyIntersects, RULESETS, unassembledParts } from '@flamingo/engine';
 import type { AssemblyType, PanelLimits, SizeRange } from './config.js';
 import type { PanelGeometry, PlacedInstance } from './geometry.js';
 import { computeGeometry, effectiveSpacing, sideToward, tabCounts, usesTabs } from './geometry.js';
@@ -47,6 +47,7 @@ export type IssueCode =
   | 'rail-features'
   | 'rails-required'
   | 'no-instances'
+  | 'no-lcsc'
   | 'silk-divider-designs'
   | 'silk-divider-shape'
   | 'v-cut-shape'
@@ -150,6 +151,22 @@ function sourceIssues(panel: Panel, sources: ResolvedSources): PanelIssue[] {
         sources: [s.key],
       });
     }
+  }
+  // A part with no LCSC number stays out of the BOM and CPL. That is right for
+  // a test point and wrong for a real part still waiting for its number, and
+  // only the designer can tell which, so name them.
+  for (const s of sources) {
+    if (!s.board || !panel.instances.some((i) => i.source === s.key && i.populate)) continue;
+    const refs = unassembledParts(s.board).noLcsc.map((c) => c.refdes);
+    if (refs.length === 0) continue;
+    issues.push({
+      code: 'no-lcsc',
+      severity: 'warning',
+      message: `${s.key}: ${refs.length} part(s) have no LCSC number and are left out of the BOM and CPL, so JLCPCB will not place them: ${refs.join(', ')}`,
+      instances: [],
+      sources: [s.key],
+      data: { refdes: refs },
+    });
   }
   for (const s of panel.sources) {
     if (s.needed > 0 && !panel.instances.some((i) => i.source === s.key && i.populate)) {
