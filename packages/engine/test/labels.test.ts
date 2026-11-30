@@ -198,6 +198,54 @@ describe('componentLabelPlacement - board-aware collision avoidance', () => {
     expect(naive.some((p) => !pointInPolygon(p, poly))).toBe(true);
   });
 
+  it('keeps a label out of a board hole inside the outline', () => {
+    // A landscape part just above a large non-plated hole: its default "below"
+    // label would be printed into the hole, which has no board under it.
+    const b = newBoard('t', 2);
+    const c = landscape('R1', { x: 10, y: 10 }); // below-label rect: y 8.3..9.3
+    b.components.push(c);
+    b.holes.push({ id: 'h1', at: { x: 10, y: 4 }, drill: 9, padDiameter: 9, plated: false }); // top at y 8.5
+    const naive = componentLabelRect(c);
+    expect(naive.some((p) => Math.hypot(p.x - 10, p.y - 4) < 4.5)).toBe(true);
+    const p = componentLabelPlacement(b, c);
+    expect(p.position).not.toBe('below');
+    const xs = componentLabelRect(b, c).map((q) => q.x);
+    const ys = componentLabelRect(b, c).map((q) => q.y);
+    const nx = Math.max(Math.min(...xs), Math.min(10, Math.max(...xs)));
+    const ny = Math.max(Math.min(...ys), Math.min(4, Math.max(...ys)));
+    expect(Math.hypot(nx - 10, ny - 4)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('treats a slot as its own shape, not a circle as wide as the slot is long', () => {
+    // A 3 x 49 mm slot along x (y 2.5..5.5), 22 mm below R1's default label.
+    // A 49 mm circle on the slot's centre would reach y 28.5 and take in that
+    // label, while the candidates above and beside the part fall outside it.
+    const b = newBoard('t', 2);
+    const c = landscape('R1', { x: 10, y: 29.5 }); // below-label rect: y 27.8..28.8
+    b.components.push(c);
+    b.holes.push({ id: 's1', at: { x: 10, y: 4 }, drill: 3, padDiameter: 3, plated: false, slotLength: 49 });
+    expect(componentLabelPlacement(b, c).position).toBe('below');
+  });
+
+  it('stays in a hole rather than move onto a neighbour', () => {
+    // R1 sits above a large hole and is boxed in on the other three sides. A
+    // label in the hole is lost; a label on a neighbour's pads fails DRC
+    // (silk-over-pad), so the hole is the lesser fault.
+    const box = (minX: number, minY: number, maxX: number, maxY: number): Point[] => [
+      { x: minX, y: minY },
+      { x: maxX, y: minY },
+      { x: maxX, y: maxY },
+      { x: minX, y: maxY },
+    ];
+    const wall = (refdes: string, r: Point[]): ComponentInst =>
+      comp(refdes, { x: 0, y: 0 }, [], { footprintOverrides: { courtyard: [r] }, label: { hidden: true } });
+    const b = newBoard('t', 2);
+    const c = landscape('R1', { x: 10, y: 10 });
+    b.components.push(c, wall('U1', box(-20, -20, 8.6, 40)), wall('U2', box(11.4, -20, 40, 40)), wall('U3', box(-20, 10.6, 40, 40)));
+    b.holes.push({ id: 'h1', at: { x: 10, y: 4 }, drill: 9, padDiameter: 9, plated: false });
+    expect(componentLabelPlacement(b, c).position).toBe('below');
+  });
+
   it('gives two adjacent components non-overlapping label rects', () => {
     // Two landscape parts stacked close vertically: both default to "below",
     // which would collide. Label-label dodging must separate them.

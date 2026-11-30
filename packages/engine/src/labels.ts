@@ -25,7 +25,8 @@
  *  - With board context (`componentLabelPlacement(board, c)`), a whole-board
  *    greedy solve scores every candidate against three collision classes and
  *    picks the least-bad one (ties broken by candidate preference order):
- *      1. Any part of the label rect falling outside the board outline.
+ *      1. Any part of the label rect falling outside the board outline, or
+ *         over a board hole (no board there either).
  *      2. Overlap with ANY component's body box (courtyard rings, or pad
  *         outlines when there is no courtyard — every component, not just the
  *         label's own).
@@ -55,11 +56,14 @@
 import type { Board, ComponentInst, Point } from './types.js';
 import {
   bboxOf,
+  capsulePolygon,
   componentTransformPoints,
   componentTransformRotation,
+  holeSlotCenterline,
   padOutline,
   outlineToPolygon,
   pointInPolygon,
+  polyIntersects,
 } from './geometry.js';
 
 /** Refdes label text height in mm (unchanged project-wide convention). */
@@ -264,6 +268,12 @@ function inflate(r: BBox, m: number): BBox {
  * dominates label-label overlap. Position preference is the tie-break. */
 const W_OUTLINE = 1000;
 const W_COMPONENT = 30;
+/** Charged once for a label that reaches into any board hole. It sits below
+ * W_COMPONENT on purpose: a label in a hole is lost, but a label moved onto a
+ * neighbour's pads is a gating silk-over-pad violation, so leaving a hole must
+ * never be paid for with one more body overlap. It still outranks W_LABEL, so
+ * a label leaves a hole for a free spot or for a brush with another label. */
+const W_HOLE = 20;
 const W_LABEL = 12;
 
 /** Sample points of a rect (4 corners + 4 edge midpoints) for the outline test. */
@@ -291,6 +301,11 @@ interface SolveContext {
    * a refdes label sitting on a hand-placed annotation ("VSYS" beside a test
    * point) is as unreadable as label-on-label, so they cost the same. */
   silkTexts: { top: BBox[]; bottom: BBox[] };
+  /** Board holes as polygons (a circle, or a slot's capsule, out to the pad
+   * ring): a label printed into a hole has no board under it. A large
+   * non-plated cutout inside the outline otherwise reads as the emptiest spot
+   * on the board. */
+  holes: Point[][];
 }
 
 /** Axis-aligned bbox of a rotated text rect (DRC's 0.6·height·len model). */
@@ -329,7 +344,11 @@ function buildSolveContext(board: Board): SolveContext {
     if (s.text.trim().length === 0) continue;
     silkTexts[s.layer === 'B.Silk' ? 'bottom' : 'top'].push(textBBox(s.at, s.rotation, s.text.length, s.height));
   }
-  return { outlinePoly, bodies, silkTexts };
+  const holes = (board.holes ?? []).map((h) => {
+    const { start, end } = holeSlotCenterline(h);
+    return capsulePolygon(start, end, Math.max(h.drill, h.padDiameter) / 2);
+  });
+  return { outlinePoly, bodies, silkTexts, holes };
 }
 
 /**
@@ -349,6 +368,18 @@ function candidateCost(
     let outside = 0;
     for (const p of rectSamplePoints(rect)) if (!pointInPolygon(p, ctx.outlinePoly)) outside++;
     cost += W_OUTLINE * outside;
+  }
+  if (ctx.holes.length > 0) {
+    const corners = [
+      { x: rect.minX, y: rect.minY },
+      { x: rect.maxX, y: rect.minY },
+      { x: rect.maxX, y: rect.maxY },
+      { x: rect.minX, y: rect.maxY },
+    ];
+    // ponytail: hole edges are tessellated, so a label can sit a chord error
+    // inside the true edge; SCORE_PAD covers it. Exact rect-to-capsule distance
+    // if labels ever need to hug a hole.
+    if (ctx.holes.some((h) => polyIntersects(corners, h))) cost += W_HOLE;
   }
   for (const body of ctx.bodies) {
     if (body.refdes === ownRefdes) continue; // never penalize the label's own body

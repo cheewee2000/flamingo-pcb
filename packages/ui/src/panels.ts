@@ -1706,7 +1706,12 @@ export function initPanels(els: PanelEls, toolManager: ToolManager, actions: Pan
         const res = await fetch(`/api/export.fab${waive ? '?waive=1' : ''}`);
         if (res.ok) {
           await download(res);
-          setStatus(waive ? 'Exported (DRC waived).' : 'Exported gerbers.zip + BOM + CPL.', 'ok');
+          const noLcsc = decodeURIComponent(res.headers.get('x-flamingo-no-lcsc') ?? '');
+          setStatus(
+            (waive ? 'Exported (DRC waived).' : 'Exported gerbers.zip + BOM + CPL.') +
+              (noLcsc ? ` Not in the BOM or CPL (no LCSC number): ${noLcsc}.` : ''),
+            'ok',
+          );
           disarm();
         } else if (res.status === 400) {
           const body = (await res.json()) as { violations?: Array<{ message?: string } | string> };
@@ -1820,11 +1825,13 @@ export function initPanels(els: PanelEls, toolManager: ToolManager, actions: Pan
       void (async () => {
         try {
           const res = await fetch('/api/drc');
-          const body = (await res.json()) as { ok: boolean; violations?: DrcViolation[]; error?: string };
+          const body = (await res.json()) as { ok: boolean; violations?: DrcViolation[]; advisories?: DrcViolation[]; error?: string };
           if (!res.ok || !body.ok) throw new Error(body.error ?? res.statusText);
           const violations = body.violations ?? [];
           showViolations(violations);
-          setStatus(violations.length === 0 ? 'No violations.' : `${violations.length} violation(s).`, violations.length === 0 ? 'ok' : 'err');
+          const noLcsc = (body.advisories ?? []).find((a) => a.rule === 'bom-no-lcsc');
+          const note = noLcsc ? ` Not in the BOM or CPL (no LCSC number): ${noLcsc.items.join(', ')}.` : '';
+          setStatus((violations.length === 0 ? 'No violations.' : `${violations.length} violation(s).`) + note, violations.length === 0 ? 'ok' : 'err');
         } catch (err) {
           setStatus(`DRC failed: ${err instanceof Error ? err.message : String(err)}`, 'err');
         } finally {
