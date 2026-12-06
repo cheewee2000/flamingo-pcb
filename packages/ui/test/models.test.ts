@@ -30,8 +30,8 @@ describe('parseInlineObj', () => {
     expect([...materials.keys()].sort()).toEqual(['body', 'pin']);
     // Kd -> diffuse color.
     const body = materials.get('body') as THREE.MeshStandardMaterial;
-    expect(body.color.r).toBeCloseTo(0.8, 3);
-    expect(body.color.g).toBeCloseTo(0.1, 3);
+    // Kd is a display (sRGB) colour, so the material holds its linear value.
+    expect(body.color.getHexString()).toBe('cc1a1a');
     // Material keywords must not survive into the geometry text.
     expect(geometryText).not.toMatch(/newmtl|endmtl|Kd |mtllib/);
     // Geometry lines are preserved.
@@ -52,7 +52,7 @@ describe('parseModel', () => {
     expect(m.geometry.getAttribute('normal')).toBeTruthy();
     const mat = m.material as THREE.MeshStandardMaterial;
     expect(mat).toBeInstanceOf(THREE.MeshStandardMaterial);
-    expect(mat.color.r).toBeCloseTo(0.8, 3);
+    expect(mat.color.getHexString()).toBe('cc1a1a');
   });
 
   // Mirrors the real server payload: numeric material names, `newmtl` blocks
@@ -87,7 +87,6 @@ f 1// 3// 4//
     expect(Array.isArray(mats)).toBe(true);
     expect(mats).toHaveLength(2);
     expect(mats[0].color.getHex()).toBe(0x000000); // usemtl 1 = black
-    expect(mats[1].color.r).toBeCloseTo(0.9, 3); // usemtl 2 = gold-ish
-    expect(mats[1].color.b).toBeCloseTo(0.2, 3);
+    expect(mats[1].color.getHexString()).toBe('e6e633'); // usemtl 2 = gold-ish
   });
 });

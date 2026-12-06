@@ -129,6 +129,11 @@ describe("exportStepDetail", () => {
     expect(step).toContain("MANIFOLD_SOLID_BREP('F.Silk'"); // stroked silk (line + text)
     expect(step).toContain("MANIFOLD_SOLID_BREP('U9'"); // the mesh solid
     expect(step).toContain("COLOUR_RGB");
+    // The file carries the 3D viewer's colours (scene.ts): track copper under
+    // the mask, top silk, and the model's own Kd untouched.
+    expect(step).toContain("COLOUR_RGB('',0.608,0.286,0.463)");
+    expect(step).toContain("COLOUR_RGB('',0.949,0.929,0.631)");
+    expect(step).toContain("COLOUR_RGB('',0.1,0.2,0.3)");
     expect(step).toContain("STYLED_ITEM");
     expect(step).toContain(
       "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION",

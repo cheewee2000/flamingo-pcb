@@ -76,10 +76,12 @@ export function parseInlineObj(text: string): { materials: Map<string, THREE.Mat
     }
     if (cur) {
       // Inside a material block: consume Kd (diffuse). Ka/Ks/d are ignored
-      // (d is stored inverted upstream, so opacity would be wrong).
+      // (d is stored inverted upstream, so opacity would be wrong). Kd is a
+      // display colour (sRGB), as the STEP export writes it: read as linear
+      // light it drew every part too pale (a black IC came out mid-grey).
       if (t.startsWith('Kd ')) {
         const [r, g, b] = t.slice(3).trim().split(/\s+/).map(Number);
-        if ([r, g, b].every(Number.isFinite)) cur.mat.color.setRGB(r, g, b);
+        if ([r, g, b].every(Number.isFinite)) cur.mat.color.setRGB(r, g, b, THREE.SRGBColorSpace);
       }
       continue; // strip all in-block lines
     }

@@ -179,9 +179,16 @@ const SILK_T = 0.012;
 
 const COL_MASK: RGB = [0.29, 0.137, 0.251]; // purple solder mask
 const COL_GOLD: RGB = [0.847, 0.71, 0.271]; // exposed pad finish (ENIG)
-const COL_COPPER: RGB = [0.71, 0.573, 0.227]; // mask-side copper (tracks/zones)
-const COL_SILK: RGB = [0.95, 0.93, 0.85];
+// The colours below are the 3D viewer's own (packages/ui/src/viewer3d/scene.ts), so the
+// file opens elsewhere looking like the view it was exported from. Keep the two in step.
+const COL_ZONE: RGB = [0.486, 0.227, 0.369]; // zone copper under the mask (MAT_MASK_COPPER 0x7c3a5e)
+const COL_TRACK: RGB = [0.608, 0.286, 0.463]; // track copper under the mask (MAT_MASK_TRACE 0x9b4976)
+const COL_BARREL: RGB = [0.71, 0.573, 0.227]; // plated barrel (MAT_BARREL 0xb5923a)
+const COL_VIA: RGB = [0.361, 0.173, 0.282]; // tented via (MAT_VIA 0x5c2c48)
+const COL_SILK_TOP: RGB = [0.949, 0.929, 0.631]; // SILK_TOP 0xf2eda1
+const COL_SILK_BOT: RGB = [0.91, 0.698, 0.655]; // SILK_BOT 0xe8b2a7
 const COL_BODY: RGB = [0.227, 0.239, 0.271]; // model-less component block
+const COL_NEUTRAL: RGB = [0.604, 0.604, 0.604]; // a model group with no material (NEUTRAL 0x9a9a9a)
 const BOX_COLORS: Record<string, RGB> = {
   conn: [0.812, 0.788, 0.722],
   hdr: [0.133, 0.133, 0.149],
@@ -668,7 +675,7 @@ function detailSolids(
       [],
       z0,
       z0 + CU_T,
-      COL_COPPER,
+      COL_TRACK,
     );
   }
 
@@ -701,12 +708,12 @@ function detailSolids(
         holes,
         top ? BOARD_T : -CU_T,
         top ? BOARD_T + CU_T : 0,
-        COL_COPPER,
+        COL_ZONE,
       );
     }
   }
 
-  const barrels: { at: Point; r: number; drill: number }[] = [];
+  const barrels: { at: Point; r: number; drill: number; via?: boolean }[] = [];
   for (const c of board.components) {
     for (const pad of c.footprint.pads) {
       const ring = padLoop(c, pad);
@@ -761,7 +768,7 @@ function detailSolids(
     }
   }
   for (const v of inc.vias ? board.vias : []) {
-    barrels.push({ at: v.at, r: v.diameter / 2, drill: v.drill / 2 });
+    barrels.push({ at: v.at, r: v.diameter / 2, drill: v.drill / 2, via: true });
   }
   for (const b of barrels) {
     pushPrism(
@@ -770,7 +777,7 @@ function detailSolids(
       [circleLoop(b.at, b.drill)],
       -CU_T,
       BOARD_T + CU_T,
-      COL_GOLD,
+      b.via ? COL_VIA : COL_BARREL,
     );
   }
 
@@ -784,7 +791,7 @@ function detailSolids(
     top: boolean,
   ): void => {
     const [z0, z1] = silkZ(top);
-    pushPrism(name, loop, holes, z0, z1, COL_SILK);
+    pushPrism(name, loop, holes, z0, z1, top ? COL_SILK_TOP : COL_SILK_BOT);
   };
   const silkStroke = (a: Point, b: Point, width: number, top: boolean): void =>
     silk(
@@ -879,7 +886,7 @@ function detailSolids(
       for (const g of groups) {
         const faces = meshFaces(g.tris);
         if (faces.length)
-          solids.push({ name: c.refdes, faces, color: g.color ?? COL_BODY });
+          solids.push({ name: c.refdes, faces, color: g.color ?? COL_NEUTRAL });
       }
     } else {
       const block = componentBlock(c);
