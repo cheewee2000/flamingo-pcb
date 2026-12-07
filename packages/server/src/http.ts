@@ -233,27 +233,42 @@ async function loadModelObj(uuid: string): Promise<Buffer> {
   return data;
 }
 
+/** A component's own model file (ComponentInst.model), shaped like an EasyEDA model ref. Null when it has none, the board has no folder yet, or the path leaves that folder. */
+async function ownModel(doc: Doc, c: Board['components'][number]): Promise<(Pick<Model3d, 'uuid' | 'originMm' | 'zMm' | 'rotationDeg'> & { path: string }) | null> {
+  if (!c.model || !doc.filePath) return null;
+  const dir = dirname(resolve(doc.filePath));
+  const path = resolve(dir, c.model.file);
+  if (!path.startsWith(dir + sep) || extname(path).toLowerCase() !== '.obj') return null;
+  const at = await stat(path).catch(() => null);
+  if (!at) return null;
+  // the viewer keeps a parsed model by `uuid`: the file's date in it makes an edited file a new one
+  return { uuid: `file:${c.model.file}:${at.mtimeMs}`, path, originMm: c.model.originMm ?? { x: 0, y: 0 }, zMm: c.model.zMm ?? 0, rotationDeg: c.model.rotationDeg ?? { x: 0, y: 0, z: 0 } };
+}
+
 /**
  * World-placed per-material mesh groups for every component whose part has a
  * 3D model (refdes → groups), for the detail STEP export. Parts that can't
  * resolve are simply omitted (they fall back to courtyard blocks).
  */
-async function collectDetailModels(board: Board): Promise<Map<string, MeshGroup[]>> {
+async function collectDetailModels(doc: Doc): Promise<Map<string, MeshGroup[]>> {
+  const board = doc.board;
   const byLcsc = new Map<string, Model3d | null>();
   const parsedByUuid = new Map<string, MeshGroup[]>();
   const out = new Map<string, MeshGroup[]>();
   for (const c of board.components) {
-    if (!c.lcsc) continue;
-    let m = byLcsc.get(c.lcsc);
+    const own = await ownModel(doc, c);
+    if (!own && !c.lcsc) continue;
+    let m: Pick<Model3d, 'uuid' | 'originMm' | 'zMm' | 'rotationDeg'> | null | undefined = own ?? byLcsc.get(c.lcsc);
     if (m === undefined) {
-      m = await loadModel3d(c.lcsc);
-      byLcsc.set(c.lcsc, m);
+      const fetched = await loadModel3d(c.lcsc);
+      byLcsc.set(c.lcsc, fetched);
+      m = fetched;
     }
     if (!m) continue;
     let groups = parsedByUuid.get(m.uuid);
     if (groups === undefined) {
       try {
-        groups = parseObjMesh((await loadModelObj(m.uuid)).toString('utf8'));
+        groups = parseObjMesh((own ? await readFile(own.path) : await loadModelObj(m.uuid)).toString('utf8'));
       } catch {
         groups = []; // download failed: courtyard-block fallback
       }
@@ -475,7 +490,7 @@ async function handleApi(
       if (format === 'step') {
         const opts = { include: q.include, side: q.side };
         body = q.detail
-          ? exportStepDetail(doc.board, q.include.comps ? await collectDetailModels(doc.board) : new Map(), opts)
+          ? exportStepDetail(doc.board, q.include.comps ? await collectDetailModels(doc) : new Map(), opts)
           : exportStep(doc.board, opts);
         if (!stepHasSolids(body)) {
           throw new Error('Nothing to export: the board has no outline, or the selected elements have no geometry');
@@ -514,22 +529,37 @@ async function handleApi(
       rotationDeg: Model3d['rotationDeg'];
     }> = {};
     for (const c of doc.board.components) {
-      if (!c.lcsc) continue;
-      let m = byLcsc.get(c.lcsc);
+      const own = await ownModel(doc, c);
+      if (!own && !c.lcsc) continue;
+      let m: Pick<Model3d, 'uuid' | 'originMm' | 'zMm' | 'rotationDeg'> | null | undefined = own ?? byLcsc.get(c.lcsc);
       if (m === undefined) {
-        m = await loadModel3d(c.lcsc);
-        byLcsc.set(c.lcsc, m);
+        const fetched = await loadModel3d(c.lcsc);
+        byLcsc.set(c.lcsc, fetched);
+        m = fetched;
       }
       if (!m) continue;
       models[c.refdes] = {
         uuid: m.uuid,
-        objUrl: `/api/model/${m.uuid}.obj`,
+        objUrl: own ? `/api/model-file?refdes=${encodeURIComponent(c.refdes)}` : `/api/model/${m.uuid}.obj`,
         originMm: m.originMm,
         zMm: m.zMm,
         rotationDeg: m.rotationDeg,
       };
     }
     sendJSON(res, 200, { models });
+    return true;
+  }
+
+  if (method === 'GET' && pathname === '/api/model-file') {
+    // A component's own model file (ComponentInst.model), by refdes: the path never comes from the request.
+    const comp = doc.board.components.find((c) => c.refdes === url.searchParams.get('refdes'));
+    const own = comp ? await ownModel(doc, comp) : null;
+    if (!own) {
+      sendJSON(res, 404, { ok: false, error: 'that component has no model file' });
+      return true;
+    }
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(await readFile(own.path));
     return true;
   }
 

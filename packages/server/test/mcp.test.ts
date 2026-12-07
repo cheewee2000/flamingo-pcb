@@ -84,6 +84,7 @@ const TOOL_NAMES = [
   'move_component',
   'remove_component',
   'set_component_label',
+  'set_component_model',
   'set_component_silk',
   'set_cpl_rotation',
   'set_pad_paste',
@@ -156,7 +157,7 @@ describe('MCP endpoint', () => {
     const { tools } = await client.listTools();
     const names = tools.map((t) => t.name).sort();
     expect(names).toEqual([...TOOL_NAMES].sort());
-    expect(tools).toHaveLength(45);
+    expect(tools).toHaveLength(46);
   });
 
   it('place_component (mocked part) then get_board_state reflects it', async () => {

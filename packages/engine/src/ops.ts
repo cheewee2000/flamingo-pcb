@@ -42,6 +42,7 @@ export type Op =
   | { op: 'setComponentLabel'; refdes: string; label?: ComponentInst['label'] }
   /** Hide / show the component's footprint silk items. */
   | { op: 'setComponentSilk'; refdes: string; hidden: boolean }
+  | { op: 'setComponentModel'; refdes: string; model?: ComponentInst['model'] }
   /** Set the degrees added to the part's CPL rotation; 0 or omitted clears it. Never moves the part. */
   | { op: 'setCplRotationOffset'; refdes: string; offset?: number }
   /** Stencil paste override for every pad numbered `pad`; `paste` omitted restores the default. */
@@ -217,6 +218,23 @@ export function applyOp(b: Board, op: Op): OpResult | OpError {
       if (!comp) return err(`Unknown refdes "${op.refdes}"`);
       if (op.label === undefined) delete comp.label;
       else comp.label = op.label;
+      return ok(board, createdIds);
+    }
+
+    case 'setComponentModel': {
+      const comp = board.components.find((c) => c.refdes === op.refdes);
+      if (!comp) return err(`Unknown refdes "${op.refdes}"`);
+      const m = op.model;
+      if (m === undefined) {
+        delete comp.model;
+        return ok(board, createdIds);
+      }
+      // The server reads this path off disk: only an .obj at or under the board's own folder.
+      if (typeof m.file !== 'string' || !/\.obj$/i.test(m.file) || /^([/\\]|[A-Za-z]:)/.test(m.file) || m.file.split(/[/\\]/).includes('..'))
+        return err(`A component model is an .obj file beside the board file (a relative path, no ".."), got "${m.file}"`);
+      const nums = [m.originMm?.x, m.originMm?.y, m.zMm, m.rotationDeg?.x, m.rotationDeg?.y, m.rotationDeg?.z];
+      if (nums.some((n) => n !== undefined && !Number.isFinite(n))) return err('A component model is placed with finite numbers');
+      comp.model = m;
       return ok(board, createdIds);
     }
 

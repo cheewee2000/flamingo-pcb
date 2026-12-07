@@ -135,6 +135,17 @@ export interface ComponentInst {
    * JLC's placement preview). Affects the CPL only, never the board.
    */
   cplRotationOffset?: number;
+  /**
+   * The part's own 3D model, for a part EasyEDA has none for (a module, a
+   * hand-fitted switch). `file` is an OBJ beside the board file (path relative
+   * to it): millimetres, +Z up, colours as inline `newmtl … Kd … endmtl`
+   * blocks, the way EasyEDA writes its own. It is placed like an EasyEDA
+   * model: turned by `rotationDeg`, its box centred on `originMm` (footprint
+   * mm, default the part's origin) with its bottom `zMm` above the board
+   * face (default 0). It beats the LCSC part's model in the 3D view and the
+   * STEP HD export.
+   */
+  model?: { file: string; originMm?: Point; zMm?: number; rotationDeg?: { x: number; y: number; z: number } };
 }
 
 export interface Net {

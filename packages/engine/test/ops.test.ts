@@ -956,6 +956,21 @@ describe('setComponentSilk', () => {
   });
 });
 
+describe('setComponentModel', () => {
+  it('names an OBJ beside the board, refuses a path that leaves the folder, and takes the model off', () => {
+    let b: Board = applyOp(newBoard('t', 2), {
+      op: 'placeComponent', refdes: 'U1', lcsc: '', footprint: makeFootprint(['1', '2']),
+      at: { x: 5, y: 5 }, rotation: 0, side: 'top', fields: {},
+    }).board!;
+    b = applyOp(b, { op: 'setComponentModel', refdes: 'U1', model: { file: 'models/u1.obj', zMm: 0.2 } }).board!;
+    expect(b.components[0].model).toEqual({ file: 'models/u1.obj', zMm: 0.2 });
+    for (const file of ['../u1.obj', '/etc/u1.obj', 'models/u1.step'])
+      expect(applyOp(b, { op: 'setComponentModel', refdes: 'U1', model: { file } }).ok).toBe(false);
+    b = applyOp(b, { op: 'setComponentModel', refdes: 'U1' }).board!;
+    expect(b.components[0].model).toBeUndefined();
+  });
+});
+
 describe('setCplRotationOffset / setPadPaste', () => {
   const placed = (): Board =>
     applyOp(newBoard('t', 2), {

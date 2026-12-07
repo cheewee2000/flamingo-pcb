@@ -182,7 +182,7 @@ export function createModelManager(): ModelManager {
   // Key it by the board's component set and refetch on mismatch.
   function componentKey(board: Board): string {
     return board.components
-      .map((c) => `${c.refdes}:${c.lcsc}`)
+      .map((c) => `${c.refdes}:${c.lcsc}:${c.model ? JSON.stringify(c.model) : ''}`)
       .sort()
       .join('|');
   }
