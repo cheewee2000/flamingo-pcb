@@ -833,6 +833,26 @@ export function createMcpServer(ctx: McpContext): McpServer {
   );
 
   server.registerTool(
+    'set_component_model',
+    {
+      description:
+        "Give a component its own 3D model, for a part EasyEDA has no model for (it draws as a flat block in the 3D view and the STEP HD export). file is an OBJ beside the board file (path relative to it): millimetres, +Z up, colours as inline 'newmtl NAME / Kd r g b / endmtl' blocks with 'usemtl NAME' before the faces. The model's box is centred on origin (footprint mm, default the part's origin) with its bottom z above the board face; rotation turns it first. Omit file to go back to the LCSC part's model.",
+      inputSchema: {
+        refdes: z.string().describe('Reference designator of the component'),
+        file: z.string().optional().describe('OBJ path relative to the board file, e.g. models/u201.obj; omit to remove the model'),
+        origin: z.object({ x: z.number(), y: z.number() }).optional().describe('Where the centre of the model box sits, footprint mm (default 0, 0)'),
+        z: z.number().optional().describe('Height of the model bottom above the board face, mm (default 0)'),
+        rotation: z.object({ x: z.number(), y: z.number(), z: z.number() }).optional().describe('Degrees about x, y, z applied to the model before it is placed'),
+      },
+    },
+    ({ refdes, file, origin, z: zMm, rotation }) => {
+      if (!ctx.doc.board.components.some((c) => c.refdes === refdes)) return errorResult(`Unknown refdes "${refdes}"`);
+      const op: Op = { op: 'setComponentModel', refdes, ...(file !== undefined && { model: { file, ...(origin && { originMm: origin }), ...(zMm !== undefined && { zMm }), ...(rotation && { rotationDeg: rotation }) } }) };
+      return applyAndReport(ctx, op, () => (file === undefined ? `${refdes} model: the LCSC part's` : `${refdes} model: ${file}`));
+    },
+  );
+
+  server.registerTool(
     'set_cpl_rotation',
     {
       description:
