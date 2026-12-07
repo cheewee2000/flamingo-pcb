@@ -8,6 +8,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type {
   Board,
   ComponentInst,
+  Countersink,
   DrcViolation,
   Footprint,
   Keepout,
@@ -31,6 +32,7 @@ import {
   boardBBox,
   fillAllZones,
   isFullyRouted,
+  isSlot,
   LABEL_NETS_LAYER,
   LABEL_PADS_LAYER,
   newBoard,
@@ -50,7 +52,7 @@ import {
   setSilkGroupRotation,
   centerSilkGroupAt,
 } from '@flamingo/engine';
-import { exportFab } from '@flamingo/fab';
+import { countersinkNote, exportFab } from '@flamingo/fab';
 import { getDatasheet } from '@flamingo/parts';
 import type { JlcStock, PartInfo, SearchOpts } from '@flamingo/parts';
 import type { Doc } from './document.js';
@@ -173,9 +175,19 @@ function summarizeBoardState(board: Board, lastSaveError?: string): string {
       `Keepouts: ${board.keepouts.length}, Mounting holes: ${board.holes.length}, Silk texts: ${board.silk.length}, ` +
       `Silk lines: ${board.silkLines.length}, Silk groups: ${(board.silkGroups ?? []).length}`,
   );
+  for (const h of board.holes) {
+    lines.push(
+      `  hole ${h.id} at (${fmt(h.at.x)}, ${fmt(h.at.y)}): ${isSlot(h) ? `${fmt(h.slotLength!)}x${fmt(h.drill)}mm slot` : `${fmt(h.drill)}mm drill`}` +
+        `, ${h.plated ? 'plated' : 'unplated'}${h.countersink ? `, ${describeCountersink(h.countersink)}` : ''}`,
+    );
+  }
   for (const g of board.silkGroups ?? []) lines.push(`  ${describeSilkGroup(g)}`);
 
   return lines.join('\n');
+}
+
+function describeCountersink(c: Countersink): string {
+  return `countersunk ${fmt(c.diameter)}mm x ${fmt(c.angle ?? 90)} deg on the ${c.side} face`;
 }
 
 function describeSilkGroup(g: SilkGroup): string {
@@ -1053,7 +1065,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
     'add_mounting_hole',
     {
       description:
-        'Add a mounting hole. Provide slotLength (> drill) to mill a slot (G85) instead of a round hole -- e.g. a slot to pass a display flex cable through the board.',
+        'Add a mounting hole. Provide slotLength (> drill) to mill a slot (G85) instead of a round hole -- e.g. a slot to pass a display flex cable through the board. Provide countersink to cut a cone for a flat-head screw into one face of a round hole: it is drawn in 2D and 3D, cut into the STEP board, kept clear of pour copper, and run_drc flags copper or a courtyard in it. To change or countersink an existing hole, remove_item it (ids are listed by get_board_state) and add it again.',
       inputSchema: {
         x: z.number().describe('X position in mm'),
         y: z.number().describe('Y position in mm'),
@@ -1068,9 +1080,17 @@ export function createMcpServer(ctx: McpContext): McpServer {
           .number()
           .optional()
           .describe('Slot long-axis orientation in degrees CCW (0 = along +x). Default 0.'),
+        countersink: z
+          .object({
+            diameter: z.number().positive().describe('Diameter across the cone at the board face in mm (> drill)'),
+            angle: z.number().optional().describe('Included angle of the cone in degrees (default 90)'),
+            side: z.enum(['top', 'bottom']).describe('Board face the cone is cut into'),
+          })
+          .optional()
+          .describe('Countersink for a flat-head screw. Round holes only; the cone must be shallower than the board.'),
       },
     },
-    ({ x, y, drill, padDiameter, plated, slotLength, rotation }) => {
+    ({ x, y, drill, padDiameter, plated, slotLength, rotation, countersink }) => {
       if (padDiameter < drill) {
         return errorResult(`padDiameter (${padDiameter}) must be >= drill (${drill})`);
       }
@@ -1084,9 +1104,17 @@ export function createMcpServer(ctx: McpContext): McpServer {
         plated: plated ?? true,
         ...(slotLength !== undefined ? { slotLength } : {}),
         ...(rotation !== undefined ? { rotation } : {}),
+        ...(countersink ? { countersink } : {}),
       };
+      // The addHole op refuses a countersink that cannot be cut (countersinkError).
       const op: Op = { op: 'addHole', hole };
-      return applyAndReport(ctx, op, (result) => `Added mounting hole ${result.createdIds[0]} at (${fmt(x)}, ${fmt(y)})`);
+      return applyAndReport(
+        ctx,
+        op,
+        (result) =>
+          `Added mounting hole ${result.createdIds[0]} at (${fmt(x)}, ${fmt(y)})` +
+          (countersink ? `, ${describeCountersink(countersink)}` : ''),
+      );
     },
   );
 
@@ -1433,7 +1461,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
     'run_drc',
     {
       description:
-        'Run design rule checks (DRC) against the current board using the fab ruleset matching its layer count (JLCPCB 2/4/6-layer capabilities). Copper zones are filled on a working copy first, so the check sees exactly what export_fab gates on. Checks clearance, track width, drill/annular/via-diameter minimums, copper-to-edge, keepouts, hole-to-hole spacing, courtyard overlap, silk-over-pad (silk text on a pad), unconnected nets, and outline issues. Silk text that only reaches the 0.15mm clearance around a pad, where silk is trimmed, is a non-gating silk-near-pad advisory. Also checks live JLCPCB assembly stock for every placed part: a part with less stock than the board needs is a gating stock-out violation, while low-stock (<100 boards buildable) and unknown-stock findings are reported as non-gating advisories (set FLAMINGO_STOCK_CHECK=off to skip). Returns a report of violations (an empty report means the board is DRC-clean) -- violations are reported as data, not a tool error.',
+        'Run design rule checks (DRC) against the current board using the fab ruleset matching its layer count (JLCPCB 2/4/6-layer capabilities). Copper zones are filled on a working copy first, so the check sees exactly what export_fab gates on. Checks clearance, track width, drill/annular/via-diameter minimums, copper-to-edge, keepouts, hole-to-hole spacing, countersinks (copper or a courtyard in the cut; a cone deeper than the board), courtyard overlap, silk-over-pad (silk text on a pad), unconnected nets, and outline issues. Silk text that only reaches the 0.15mm clearance around a pad, where silk is trimmed, is a non-gating silk-near-pad advisory. Also checks live JLCPCB assembly stock for every placed part: a part with less stock than the board needs is a gating stock-out violation, while low-stock (<100 boards buildable) and unknown-stock findings are reported as non-gating advisories (set FLAMINGO_STOCK_CHECK=off to skip). Returns a report of violations (an empty report means the board is DRC-clean) -- violations are reported as data, not a tool error.',
       inputSchema: {},
     },
     async () => {
@@ -1549,7 +1577,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
     'export_fab',
     {
       description:
-        'Export the fabrication fileset for JLCPCB: gerbers.zip (Gerber X2 + Excellon drills), bom.csv, cpl.csv, plus a bonus board.render.svg reference image. Runs DRC first and refuses to export (isError) if it finds unwaived violations -- pass waiveDrc:true to export anyway. Defaults outDir to "<directory of the current board file>/fab".',
+        'Export the fabrication fileset for JLCPCB: gerbers.zip (Gerber X2 + Excellon drills), bom.csv, cpl.csv, plus a bonus board.render.svg reference image. Countersinks are NOT in the drill files (Excellon cannot express them): a countersunk hole is drilled plain, and the countersinks are listed in the reply and in "<board>-countersinks.txt" inside gerbers.zip to pass on to the board house. Runs DRC first and refuses to export (isError) if it finds unwaived violations -- pass waiveDrc:true to export anyway. Defaults outDir to "<directory of the current board file>/fab".',
       inputSchema: {
         outDir: z
           .string()
@@ -1590,6 +1618,8 @@ export function createMcpServer(ctx: McpContext): McpServer {
       }
       const advisoryBlock = formatStockAdvisories(advisories);
       if (advisoryBlock) lines.push(advisoryBlock.trimStart());
+      const csNote = countersinkNote(board);
+      if (csNote) lines.push('', csNote.trimEnd());
       return textResult(lines.join('\n'));
     },
   );
@@ -1598,7 +1628,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
     'export_step',
     {
       description:
-        'Export the board as a STEP file for mechanical CAD: the board outline extruded 1.6mm with every drill/slot cut through, plus one named body per component (courtyard box at a per-package height). Faceted B-rep, millimetres.',
+        'Export the board as a STEP file for mechanical CAD: the board outline extruded 1.6mm with every drill/slot cut through and every countersink cut as a cone, plus one named body per component (courtyard box at a per-package height). Faceted B-rep, millimetres.',
       inputSchema: {
         outDir: z
           .string()

@@ -1027,9 +1027,19 @@ export function initPanels(els: PanelEls, toolManager: ToolManager, actions: Pan
     if (h.plated) {
       els.propsPanel.appendChild(numberRow('pad Ø mm', h.padDiameter, (v) => edit({ padDiameter: v })));
     }
+    const cs = h.countersink;
+    els.propsPanel.appendChild(
+      numberRow('csk Ø mm', cs?.diameter ?? 0, (v) => edit({ countersink: { side: 'top', ...cs, diameter: v } })),
+    );
+    if (cs) {
+      els.propsPanel.append(
+        numberRow('csk angle °', cs.angle ?? 90, (v) => edit({ countersink: { ...cs, angle: v } }), 10),
+        selectRow('csk side', cs.side, ['top', 'bottom'], (v) => edit({ countersink: { ...cs, side: v as 'top' | 'bottom' } })),
+      );
+    }
     const hint = document.createElement('div');
     hint.className = 'props-desc';
-    hint.textContent = 'slot len 0 = plain round hole';
+    hint.textContent = 'slot len 0 = plain round hole; csk Ø 0 = no countersink';
     els.propsPanel.appendChild(hint);
   }
 

@@ -187,10 +187,11 @@ export function check(b: Board, rules: RuleSet, items: CopperItem[]): DrcViolati
         d = itemDistance(a.it, c.it);
       }
       if (d < required - DRC_EPSILON) {
+        const what = (it: CopperItem): string => (it.countersink ? 'countersink of hole' : it.kind);
         violations.push({
           rule: 'clearance',
           message:
-            `${a.it.kind} ${a.it.ref} (net "${a.it.net}") and ${c.it.kind} ${c.it.ref} ` +
+            `${what(a.it)} ${a.it.ref} (net "${a.it.net}") and ${what(c.it)} ${c.it.ref} ` +
             `(net "${c.it.net}") on ${a.it.layer}: clearance ${d.toFixed(2)}mm is below required ${required.toFixed(2)}mm`,
           at: at ?? closestApproach(a.it.polygon, c.it.polygon),
           items: [a.it.ref, c.it.ref],

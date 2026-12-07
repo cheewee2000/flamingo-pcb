@@ -13,7 +13,7 @@ import {
   RULESETS,
 } from '@flamingo/engine';
 import type { Board, Point } from '@flamingo/engine';
-import { generateGerbers, buildDrills } from '../src/gerber.js';
+import { generateGerbers, buildDrills, countersinkNote } from '../src/gerber.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -196,6 +196,24 @@ describe('buildDrills', () => {
     expect(d.plated).toContain('T2C0.800');
     // three plated holes total
     expect((d.plated!.match(/^X/gm) ?? []).length).toBe(3);
+  });
+
+  it('drills a countersunk hole as its plain drill and lists the countersink in a note', () => {
+    const plain = drillBoard();
+    const sunk = drillBoard();
+    sunk.holes[0]!.countersink = { diameter: 6, angle: 82, side: 'bottom' };
+    expect(buildDrills(sunk)).toEqual(buildDrills(plain));
+
+    expect(countersinkNote(plain)).toBeNull();
+    expect([...generateGerbers(plain).files.keys()].some((f) => f.includes('countersink'))).toBe(false);
+
+    const files = generateGerbers(sunk).files;
+    const note = files.get(`${sunk.name}-countersinks.txt`)!;
+    expect(note).toBe(countersinkNote(sunk));
+    expect(note).toContain('NOT in the drill files');
+    expect(note).toContain('X1.000 Y1.000  drill 3.2mm non-plated  countersink 6mm x 82 deg included angle, BOTTOM face');
+    // Every Gerber layer is the same with or without the countersink.
+    for (const [name, content] of generateGerbers(plain).files) expect(files.get(name)).toBe(content);
   });
 
   it('builds an NPTH file for the unplated mounting hole only', () => {

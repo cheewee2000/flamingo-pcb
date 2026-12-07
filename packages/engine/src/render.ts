@@ -369,6 +369,13 @@ export function renderSVG(b: Board, opts: RenderOpts = {}): string {
         `<circle cx="${fmt(p.x)}" cy="${fmt(p.y)}" r="${fmt(h.drill / 2)}" fill="none" stroke="${EDGE_COLOR}" stroke-width="0.1"/>`,
       );
     }
+    // Countersink: a dashed circle in the colour of the face it is cut into.
+    const csLayer: LayerId = h.countersink?.side === 'top' ? 'F.Cu' : 'B.Cu';
+    if (h.countersink && layerOn(csLayer)) {
+      parts.push(
+        `<circle class="countersink" cx="${fmt(p.x)}" cy="${fmt(p.y)}" r="${fmt(h.countersink.diameter / 2)}" fill="none" stroke="${LAYER_COLORS[csLayer]}" stroke-width="0.1" stroke-dasharray="0.4 0.25"/>`,
+      );
+    }
   }
 
   // ---- silk (bottom-up: B.Silk then F.Silk) ----

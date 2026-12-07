@@ -381,6 +381,41 @@ describe('MCP endpoint', () => {
     expect(doc.board.holes).toHaveLength(1); // unchanged
   });
 
+  it('add_mounting_hole takes a countersink, reports it in get_board_state, and refuses one that cannot be cut', async () => {
+    const add = (extra: Record<string, unknown>) =>
+      client.callTool({
+        name: 'add_mounting_hole',
+        arguments: { x: 5, y: 5, drill: 2.2, padDiameter: 2.2, plated: false, ...extra },
+      });
+
+    const ok = await add({ countersink: { diameter: 4.4, side: 'bottom' } });
+    expect(ok.isError).toBeFalsy();
+    expect(textOf(ok as any)).toContain('countersunk 4.4mm x 90 deg on the bottom face');
+    expect(doc.board.holes[0]!.countersink).toEqual({ diameter: 4.4, side: 'bottom' });
+
+    const state = textOf((await client.callTool({ name: 'get_board_state', arguments: {} })) as any);
+    expect(state).toContain(`hole ${doc.board.holes[0]!.id} at (5, 5): 2.2mm drill, unplated, countersunk 4.4mm x 90 deg on the bottom face`);
+
+    const refused: [Record<string, unknown>, RegExp][] = [
+      [{ countersink: { diameter: 2, side: 'top' } }, /must be > drill/],
+      [{ countersink: { diameter: 4.4, angle: 180, side: 'top' } }, /between 0 and 180/],
+      [{ countersink: { diameter: 6, side: 'top' } }, /1\.90mm deep.*1\.6mm board/],
+      [{ slotLength: 10, countersink: { diameter: 4.4, side: 'top' } }, /slot/],
+    ];
+    for (const [extra, message] of refused) {
+      const bad = await add(extra);
+      expect(bad.isError).toBe(true);
+      expect(textOf(bad as any)).toMatch(message);
+    }
+    expect(doc.board.holes).toHaveLength(1); // unchanged
+
+    // undo/redo walk the op log: the countersink comes back with the hole.
+    await client.callTool({ name: 'undo', arguments: {} });
+    expect(doc.board.holes).toHaveLength(0);
+    await client.callTool({ name: 'redo', arguments: {} });
+    expect(doc.board.holes[0]!.countersink).toEqual({ diameter: 4.4, side: 'bottom' });
+  });
+
   it('add_silk_line (single segment) creates one removable silk line', async () => {
     const result = await client.callTool({
       name: 'add_silk_line',
@@ -1000,6 +1035,19 @@ describe('MCP endpoint', () => {
         const st = await stat(join(customDir, f));
         expect(st.isFile()).toBe(true);
       }
+    });
+
+    it('says which holes need a countersink, since the drill files cannot', async () => {
+      await client.callTool({ name: 'new_board', arguments: { name: 'expcsk', copperLayers: 2 } });
+      await client.callTool({
+        name: 'add_mounting_hole',
+        arguments: { x: 5, y: 5, drill: 2.2, padDiameter: 2.2, plated: false, countersink: { diameter: 4.4, side: 'bottom' } },
+      });
+      const result = await client.callTool({ name: 'export_fab', arguments: { waiveDrc: true } });
+      expect(result.isError).toBeFalsy();
+      const text = textOf(result as any);
+      expect(text).toContain('NOT in the drill files');
+      expect(text).toContain('X5.000 Y5.000  drill 2.2mm non-plated  countersink 4.4mm x 90 deg included angle, BOTTOM face');
     });
 
     it('defaults outDir to <dirname(board file)>/fab when outDir is omitted', async () => {

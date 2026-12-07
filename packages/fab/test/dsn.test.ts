@@ -253,6 +253,19 @@ describe('exportDSN', () => {
     expect(dsn.match(/\(via_keepout "" \(polygon signal 0 /g) ?? []).toHaveLength(1);
   });
 
+  it('widens the keepout to the countersink on the face it is cut into, not on the far face', () => {
+    let b = tinyBoard();
+    b = apply(b, {
+      op: 'addHole',
+      hole: { at: { x: 0, y: 0 }, drill: 2.2, padDiameter: 2.2, plated: false, countersink: { diameter: 4.4, side: 'bottom' } },
+    });
+    const dsn = exportDSN(b);
+    // Bottom: countersink radius 2.2mm + 0.2mm clearance; top: drill radius 1.1mm + 0.2mm.
+    expect(dsn).toContain('(keepout "" (polygon B.Cu 0 2400 0');
+    expect(dsn).toContain('(keepout "" (polygon F.Cu 0 1300 0');
+    expect(dsn).toContain('(via_keepout "" (polygon signal 0 2400 0');
+  });
+
   it('sizes a non-plated hole keepout by drill (not annulus), grown by the default clearance', () => {
     let b = tinyBoard();
     b = apply(b, {

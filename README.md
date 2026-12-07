@@ -36,11 +36,12 @@ running DRC, and exporting a
   that necks down only at obstructions, and automatic GND stitching vias for
   orphaned pour islands.
 - **Copper features** — zone pours with filled-copper connectivity, keepouts,
-  mounting holes/slots, and per-net-class track width / clearance / via rules.
+  mounting holes/slots (round holes can be countersunk for flat-head screws),
+  and per-net-class track width / clearance / via rules.
 - **DRC against JLCPCB capabilities** — rulesets picked by layer count:
   clearance, track width, drill/annular/via minimums, copper-to-edge,
-  keepouts, hole-to-hole, courtyard overlap, silk-over-pad, unconnected nets,
-  and outline checks.
+  keepouts, hole-to-hole, countersinks (copper or a courtyard in the cut),
+  courtyard overlap, silk-over-pad, unconnected nets, and outline checks.
 - **Live stock check in DRC** — every placed part is checked against JLCPCB's
   assembly parts library; out-of-stock parts gate export (waivable), low or
   unknown stock is reported as a non-gating advisory.
@@ -104,8 +105,8 @@ prompt → parts → place → connect → route → drc → export
    `move_component` to lay out footprints (mm, y-up).
 3. **connect** — `connect_pins` builds nets from `REFDES.PAD` pin refs;
    `create_net_class` / `assign_net_class` set track/via/clearance rules.
-4. **features** — `add_zone` (copper pours), `add_mounting_hole`, `add_silk_text`,
-   `add_keepout`.
+4. **features** — `add_zone` (copper pours), `add_mounting_hole` (round, slot,
+   or countersunk), `add_silk_text`, `add_keepout`.
 5. **route** — `autoroute` runs Freerouting for bulk routing; `add_track` /
    `add_via` place surgical fixes by hand; `get_ratsnest` / `unroute` help
    iterate.

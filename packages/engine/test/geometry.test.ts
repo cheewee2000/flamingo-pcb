@@ -566,3 +566,14 @@ describe('polyGroupDistance / polyGroupIntersects', () => {
     expect(polyGroupDistance(outside, solid)).toBeCloseTo(3, 9);
   });
 });
+
+describe('countersink on a board of a given thickness', () => {
+  it('a cone 1.8mm deep is refused on 1.6mm and allowed on 2.0mm', async () => {
+    const { countersinkError, countersinkRadiusOn } = await import('../src/index.js');
+    const h = { id: 'h', at: { x: 0, y: 0 }, drill: 2, padDiameter: 2, plated: false, countersink: { diameter: 5.6, side: 'bottom' as const } };
+    expect(countersinkError(h)).toMatch(/1\.6mm board/);
+    expect(countersinkError(h, 2.0)).toBeNull();
+    // far face of a 2.0mm board: 2.8 - 2.0 = 0.8mm of cone left
+    expect(countersinkRadiusOn(h, 'F.Cu', 2.0)).toBeCloseTo(0.8, 6);
+  });
+});

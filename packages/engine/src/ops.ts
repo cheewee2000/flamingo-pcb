@@ -15,7 +15,8 @@ import type {
   Via,
   Zone,
 } from './types.js';
-import { copperLayersOf, isCopper } from './layers.js';
+import { boardThickness, copperLayersOf, isCopper } from './layers.js';
+import { countersinkError } from './geometry.js';
 import { widenTracks } from './widen.js';
 import { localizeSilkContents, silkGroupWorldContents, type WorldSilkContents } from './silkgroup.js';
 
@@ -280,6 +281,10 @@ export function applyOp(b: Board, op: Op): OpResult | OpError {
         delete hole.slotLength;
         delete hole.rotation;
       }
+      // A countersink diameter of 0 (or less) means "no countersink".
+      if (hole.countersink && !(hole.countersink.diameter > 0)) delete hole.countersink;
+      const bad = countersinkError(hole, boardThickness(board));
+      if (bad) return err(bad);
       return ok(board, createdIds);
     }
 
@@ -361,6 +366,8 @@ export function applyOp(b: Board, op: Op): OpResult | OpError {
     case 'addHole': {
       const id = globalThis.crypto.randomUUID();
       const hole: MountingHole = { id, ...op.hole };
+      const bad = countersinkError(hole, boardThickness(board));
+      if (bad) return err(bad);
       board.holes.push(hole);
       createdIds.push(id);
       return ok(board, createdIds);

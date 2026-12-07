@@ -382,6 +382,25 @@ describe('renderSVG - slotted mounting hole', () => {
   });
 });
 
+describe('renderSVG - countersunk hole', () => {
+  const board = (): Board => {
+    const b = newBoard('csk', 2);
+    b.holes = [{ id: 'H1', at: { x: 5, y: 5 }, drill: 2.2, padDiameter: 2.2, plated: false, countersink: { diameter: 4.4, side: 'bottom' } }];
+    return b;
+  };
+
+  it('draws the countersink as a dashed circle in its face colour, round the plain hole', () => {
+    const svg = renderSVG(board());
+    expect(svg).toMatch(/<circle class="countersink"[^>]* r="2\.2000" fill="none" stroke="#4D7FC4"[^>]* stroke-dasharray=/);
+    expect(svg).toMatch(/<circle[^>]* r="1\.1000" fill="none" stroke="#D0D2CD"/);
+  });
+
+  it('hides the countersink with the copper layer of its face', () => {
+    expect(renderSVG(board(), { layers: ['F.Cu'] })).not.toContain('class="countersink"');
+    expect(renderSVG(board(), { layers: ['B.Cu'] })).toContain('class="countersink"');
+  });
+});
+
 describe('renderSVG - board-level silk lines', () => {
   it('draws an F.Silk line as a stroked <line> in the silk layer color', () => {
     const b = newBoard('silk', 2);

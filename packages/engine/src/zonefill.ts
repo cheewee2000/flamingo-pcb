@@ -37,8 +37,8 @@ import polygonClipping from 'polygon-clipping';
 import ClipperLib from 'clipper-lib';
 import type { MultiPolygon, Polygon, Ring, Pair } from 'polygon-clipping';
 import type { Board, Point, Zone } from './types.js';
-import { bboxOf, expandTrack, padOutline, outlineToPolygon, isSlot, holeSlotCenterline, capsulePolygon, allHoles } from './geometry.js';
-import { copperLayersOf, padCopperLayers } from './layers.js';
+import { bboxOf, expandTrack, padOutline, outlineToPolygon, isSlot, holeSlotCenterline, capsulePolygon, allHoles, countersinkRadiusOn } from './geometry.js';
+import { boardThickness, copperLayersOf, padCopperLayers } from './layers.js';
 
 // ---------------------------------------------------------------------------
 // Ring / geometry helpers
@@ -498,9 +498,9 @@ export function fillZone(b: Board, zone: Zone): Point[][] {
   // touching a plated annulus would bond it to whatever else touches it (a
   // VCC pour on F.Cu + GND pour on B.Cu over one plated hole = short), and a
   // pour over an NPTH is drilled away. Slots clear their capsule, round holes
-  // a (circumscribed) disk.
+  // a (circumscribed) disk -- out to the countersink on the layers it cuts.
   for (const h of allHoles(b)) {
-    const r = h.padDiameter / 2;
+    const r = Math.max(h.padDiameter / 2, countersinkRadiusOn(h, zone.layer, boardThickness(b)));
     let shape: MultiPolygon;
     if (isSlot(h)) {
       const { start, end } = holeSlotCenterline(h);

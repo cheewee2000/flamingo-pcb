@@ -6,6 +6,7 @@ import type {
   Board,
   Footprint,
   ComponentInst,
+  MountingHole,
   Pad,
   Net,
   NetClass,
@@ -321,6 +322,37 @@ describe('applyOp', () => {
       expect(round.holes[0].slotLength).toBe(15);
       expect(round.holes[0].rotation).toBe(90);
     });
+
+    it('carries a countersink through the op and a serialize round-trip', () => {
+      const countersink = { diameter: 4.4, angle: 90, side: 'bottom' as const };
+      const result = applyOp(baseBoard(), {
+        op: 'addHole',
+        hole: { at: { x: 2, y: 3 }, drill: 2.2, padDiameter: 2.2, plated: false, countersink },
+      });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.board.holes[0].countersink).toEqual(countersink);
+      expect(parseBoard(serializeBoard(result.board)).holes[0].countersink).toEqual(countersink);
+    });
+
+    it('refuses a countersink that cannot be cut', () => {
+      const add = (hole: Partial<MountingHole>) =>
+        applyOp(baseBoard(), {
+          op: 'addHole',
+          hole: { at: { x: 0, y: 0 }, drill: 2.2, padDiameter: 2.2, plated: false, ...hole },
+        });
+      const error = (hole: Partial<MountingHole>) => {
+        const r = add(hole);
+        return r.ok ? '' : r.error;
+      };
+      expect(error({ countersink: { diameter: 2.2, side: 'top' } })).toMatch(/must be > drill/);
+      expect(error({ countersink: { diameter: 4.4, angle: 180, side: 'top' } })).toMatch(/between 0 and 180/);
+      expect(error({ countersink: { diameter: 4.4, angle: 0, side: 'top' } })).toMatch(/between 0 and 180/);
+      // (5.4 - 2.2) / 2 / tan(45 deg) = 1.6mm: right through the 1.6mm board.
+      expect(error({ countersink: { diameter: 5.4, side: 'top' } })).toMatch(/1\.60mm deep/);
+      expect(error({ slotLength: 10, countersink: { diameter: 4.4, side: 'top' } })).toMatch(/slot/);
+      expect(add({ countersink: { diameter: 5.3, side: 'top' } }).ok).toBe(true);
+    });
   });
 
   describe('addSilkText', () => {
@@ -399,6 +431,27 @@ describe('applyOp', () => {
 
       expect(applyOp(board, { op: 'editHole', id: 'SLOT1', hole: { drill: 0 } }).ok).toBe(false);
       expect(applyOp(board, { op: 'editHole', id: 'NOPE', hole: {} }).ok).toBe(false);
+    });
+
+    it('adds, validates and removes a countersink', () => {
+      const board = baseBoard();
+      board.holes.push({ id: 'H1', at: { x: 10, y: 10 }, drill: 2.2, padDiameter: 2.2, plated: false });
+      const edit = (b: Board, hole: Partial<MountingHole>) => applyOp(b, { op: 'editHole', id: 'H1', hole });
+
+      const sunk = edit(board, { countersink: { diameter: 4.4, side: 'bottom' } });
+      expect(sunk.ok).toBe(true);
+      if (!sunk.ok) return;
+      expect(sunk.board.holes[0].countersink).toEqual({ diameter: 4.4, side: 'bottom' });
+      expect(board.holes[0].countersink).toBeUndefined(); // the input board is untouched
+
+      // Each of these would leave a countersink that cannot be cut.
+      expect(edit(sunk.board, { drill: 4.4 }).ok).toBe(false);
+      expect(edit(sunk.board, { slotLength: 10 }).ok).toBe(false);
+      expect(edit(sunk.board, { countersink: { diameter: 9, side: 'bottom' } }).ok).toBe(false);
+
+      // Diameter 0 means no countersink.
+      const plain = edit(sunk.board, { countersink: { diameter: 0, side: 'bottom' } });
+      expect(plain.ok && plain.board.holes[0].countersink).toBeUndefined();
     });
   });
 

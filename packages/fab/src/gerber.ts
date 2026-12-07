@@ -515,6 +515,30 @@ function fileStem(name: string): string {
   return name.replace(/[^\w.-]+/g, '_') || 'board';
 }
 
+/**
+ * A countersink cannot be expressed in an Excellon drill file, so a countersunk
+ * hole is drilled plain and this note lists what the board house has to cut by
+ * hand. Null when the board has no countersinks.
+ */
+export function countersinkNote(b: Board): string | null {
+  const holes = b.holes.filter((h) => h.countersink);
+  if (holes.length === 0) return null;
+  const lines = [
+    `COUNTERSINKS: ${holes.length} hole(s) need a countersink. They are NOT in the drill files`,
+    'or Gerbers (those hold the plain through drill only). Give this list to the board house.',
+    'Coordinates in mm, same origin as the Gerbers. Diameter is across the cone at the board face.',
+    '',
+  ];
+  for (const h of holes) {
+    const c = h.countersink!;
+    lines.push(
+      `  X${h.at.x.toFixed(3)} Y${h.at.y.toFixed(3)}  drill ${h.drill}mm ${h.plated ? 'plated' : 'non-plated'}  ` +
+        `countersink ${c.diameter}mm x ${c.angle ?? 90} deg included angle, ${c.side.toUpperCase()} face`,
+    );
+  }
+  return lines.join('\n') + '\n';
+}
+
 /** Render `b` to a complete Gerber X2 + Excellon fileset keyed by filename. */
 export function generateGerbers(b: Board): FabFiles {
   // An already-filled board (e.g. from exportFab) is used as-is; only refill
@@ -542,6 +566,9 @@ export function generateGerbers(b: Board): FabFiles {
   const drills = buildDrills(b);
   if (drills.plated) files.set(`${name}-PTH.DRL`, drills.plated);
   if (drills.unplated) files.set(`${name}-NPTH.DRL`, drills.unplated);
+
+  const note = countersinkNote(b);
+  if (note) files.set(`${name}-countersinks.txt`, note);
 
   return { files };
 }
