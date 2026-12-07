@@ -311,6 +311,10 @@ export interface Board {
    * before it existed: read it as `boardThickness(board)` (1.6). The 3D view and
    * the STEP exports draw the board this thick. */
   thickness?: number;
+  /** Solder mask colour, a fab order setting (Gerbers do not carry it). Absent means
+   * purple: read it as `boardMask(board)`. The 3D view and the STEP exports draw the
+   * board, the copper under the mask and the silk ink in this colour's palette. */
+  mask?: 'purple' | 'white';
   outline: PathSeg[];
   keepouts: Keepout[];
   holes: MountingHole[];

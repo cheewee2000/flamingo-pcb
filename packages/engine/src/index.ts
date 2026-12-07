@@ -64,7 +64,7 @@ export type { SvgToSilkOptions, SvgToSilkResult } from './svg.js';
 export { newBoard, serializeBoard, parseBoard } from './board.js';
 
 // Re-export layer functions
-export { boardThickness, copperLayersOf, isCopper, padCopperLayers } from './layers.js';
+export { boardMask, boardThickness, MASKS, copperLayersOf, isCopper, padCopperLayers } from './layers.js';
 
 // Re-export geometry functions
 export {

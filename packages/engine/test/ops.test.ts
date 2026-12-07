@@ -926,6 +926,12 @@ describe('applyOp', () => {
       expect(applyOp(baseBoard(), { op: 'setBoardMeta', thickness: 0 }).ok).toBe(false);
     });
 
+    it('sets the solder mask colour and refuses one it has no palette for', () => {
+      const result = applyOp(baseBoard(), { op: 'setBoardMeta', mask: 'white' });
+      expect(result.ok && result.board.mask).toBe('white');
+      expect(applyOp(baseBoard(), { op: 'setBoardMeta', mask: 'plaid' as 'white' }).ok).toBe(false);
+    });
+
     it('updates the name', () => {
       const board = baseBoard();
       const result = applyOp(board, { op: 'setBoardMeta', name: 'renamed-board' });

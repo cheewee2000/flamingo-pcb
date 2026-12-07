@@ -35,7 +35,7 @@ import {
   silkGroupWorld,
 } from '@flamingo/engine';
 import type { SilkGroup } from '@flamingo/engine';
-import { boardThickness, DEFAULT_SILK_TO_PAD, RULESETS, silkClearanceUnion } from '@flamingo/engine';
+import { boardMask, boardThickness, DEFAULT_SILK_TO_PAD, RULESETS, silkClearanceUnion } from '@flamingo/engine';
 import { boardSilkTextSpec, buildSilkTextMesh, footprintSilkTextSpec } from './silktext.js';
 
 /** The thickness of the board on screen: buildBoardGroup sets it from the board, first thing in a rebuild. */
@@ -64,8 +64,9 @@ const MAT_BARREL = new THREE.MeshStandardMaterial({ color: 0xb5923a, roughness: 
 /** Tented via bump (mask-covered, so it reads as mask-colored relief). */
 const MAT_VIA = new THREE.MeshStandardMaterial({ color: 0x5c2c48, roughness: 0.55, metalness: 0.2 });
 
-const SILK_TOP = 0xf2eda1;
-const SILK_BOT = 0xe8b2a7;
+// The mask and silk colours here are the purple palette; buildBoardGroup sets the board's own (boardMask).
+let SILK_TOP = 0xf2eda1;
+let SILK_BOT = 0xe8b2a7;
 
 // ---------------------------------------------------------------------------
 // Component body height heuristic + courtyard box (fallback when no 3D model).
@@ -260,6 +261,10 @@ export interface BoardGeometry {
  */
 export function buildBoardGroup(board: Board): BoardGeometry {
   BOARD_T = boardThickness(board);
+  const pal = boardMask(board);
+  for (const [mat, hex] of [[MAT_MASK, pal.mask], [MAT_MASK_CUT, pal.mask], [MAT_MASK_COPPER, pal.zone], [MAT_MASK_TRACE, pal.track], [MAT_VIA, pal.via]] as const) mat.color.setHex(hex);
+  SILK_TOP = pal.silkTop;
+  SILK_BOT = pal.silkBot;
   const group = new THREE.Group();
 
   // ---- substrate outline shape, with drills/slots punched out ----

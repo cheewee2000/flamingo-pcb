@@ -28,6 +28,7 @@
 import type { Board, ComponentInst, MountingHole, Pad, Point } from "@flamingo/engine";
 import {
   bboxOf,
+  boardMask,
   boardThickness,
   countersinkDepth,
   countersinkError,
@@ -187,16 +188,16 @@ interface Solid {
 const CU_T = 0.035; // 1oz copper
 const SILK_T = 0.012;
 
-const COL_MASK: RGB = [0.29, 0.137, 0.251]; // purple solder mask
+let COL_MASK: RGB = [0.29, 0.137, 0.251]; // solder mask: this and the five marked below are the purple palette until useBoard() sets the board's own
 const COL_GOLD: RGB = [0.847, 0.71, 0.271]; // exposed pad finish (ENIG)
 // The colours below are the 3D viewer's own (packages/ui/src/viewer3d/scene.ts), so the
 // file opens elsewhere looking like the view it was exported from. Keep the two in step.
-const COL_ZONE: RGB = [0.486, 0.227, 0.369]; // zone copper under the mask (MAT_MASK_COPPER 0x7c3a5e)
-const COL_TRACK: RGB = [0.608, 0.286, 0.463]; // track copper under the mask (MAT_MASK_TRACE 0x9b4976)
+let COL_ZONE: RGB = [0.486, 0.227, 0.369]; // zone copper under the mask (MAT_MASK_COPPER 0x7c3a5e)
+let COL_TRACK: RGB = [0.608, 0.286, 0.463]; // track copper under the mask (MAT_MASK_TRACE 0x9b4976)
 const COL_BARREL: RGB = [0.71, 0.573, 0.227]; // plated barrel (MAT_BARREL 0xb5923a)
-const COL_VIA: RGB = [0.361, 0.173, 0.282]; // tented via (MAT_VIA 0x5c2c48)
-const COL_SILK_TOP: RGB = [0.949, 0.929, 0.631]; // SILK_TOP 0xf2eda1
-const COL_SILK_BOT: RGB = [0.91, 0.698, 0.655]; // SILK_BOT 0xe8b2a7
+let COL_VIA: RGB = [0.361, 0.173, 0.282]; // tented via (MAT_VIA 0x5c2c48)
+let COL_SILK_TOP: RGB = [0.949, 0.929, 0.631]; // SILK_TOP 0xf2eda1
+let COL_SILK_BOT: RGB = [0.91, 0.698, 0.655]; // SILK_BOT 0xe8b2a7
 const COL_BODY: RGB = [0.227, 0.239, 0.271]; // model-less component block
 const COL_NEUTRAL: RGB = [0.604, 0.604, 0.604]; // a model group with no material (NEUTRAL 0x9a9a9a)
 const BOX_COLORS: Record<string, RGB> = {
@@ -1220,9 +1221,17 @@ function writeStep(name: string, solids: Solid[]): string {
   ].join("\n");
 }
 
+/** Take the board's thickness and its mask palette (an sRGB hex as the 0..1 triple a STEP colour is). */
+function useBoard(board: Board): void {
+  BOARD_T = boardThickness(board);
+  const rgb = (h: number): RGB => [h >> 16, (h >> 8) & 255, h & 255].map((v) => Math.round((v / 255) * 1000) / 1000) as RGB;
+  const p = boardMask(board);
+  [COL_MASK, COL_ZONE, COL_TRACK, COL_VIA, COL_SILK_TOP, COL_SILK_BOT] = [p.mask, p.zone, p.track, p.via, p.silkTop, p.silkBot].map(rgb);
+}
+
 /** Blocks flavour: drilled board prism + courtyard-box component bodies. */
 export function exportStep(board: Board, opts: StepOptions = {}): string {
-  BOARD_T = boardThickness(board);
+  useBoard(board);
   return writeStep(board.name.replace(/'/g, ""), boardSolids(board, opts));
 }
 
@@ -1236,7 +1245,7 @@ export function exportStepDetail(
   models: Map<string, MeshGroup[]>,
   opts: StepOptions = {},
 ): string {
-  BOARD_T = boardThickness(board);
+  useBoard(board);
   return writeStep(
     board.name.replace(/'/g, ""),
     detailSolids(board, models, opts),

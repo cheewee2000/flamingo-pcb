@@ -15,7 +15,7 @@ import type {
   Via,
   Zone,
 } from './types.js';
-import { boardThickness, copperLayersOf, isCopper } from './layers.js';
+import { boardThickness, copperLayersOf, isCopper, MASKS } from './layers.js';
 import { countersinkError } from './geometry.js';
 import { widenTracks } from './widen.js';
 import { localizeSilkContents, silkGroupWorldContents, type WorldSilkContents } from './silkgroup.js';
@@ -81,7 +81,7 @@ export type Op =
   | { op: 'transaction'; ops: Op[] }
   | { op: 'unroute'; net?: string }
   | { op: 'widenTracks'; nets?: string[] }
-  | { op: 'setBoardMeta'; name?: string; copperLayers?: 2 | 4 | 6; thickness?: number };
+  | { op: 'setBoardMeta'; name?: string; copperLayers?: 2 | 4 | 6; thickness?: number; mask?: Board['mask'] };
 
 export interface OpResult {
   ok: true;
@@ -689,8 +689,12 @@ export function applyOp(b: Board, op: Op): OpResult | OpError {
       if (op.thickness !== undefined && !(Number.isFinite(op.thickness) && op.thickness > 0 && op.thickness <= 10)) {
         return err(`Board thickness must be over 0 and at most 10 mm, got ${op.thickness}`);
       }
+      if (op.mask !== undefined && !Object.hasOwn(MASKS, op.mask)) {
+        return err(`Solder mask must be one of ${Object.keys(MASKS).join(', ')}, got ${op.mask}`);
+      }
       if (op.name !== undefined) board.name = op.name;
       if (op.thickness !== undefined) board.thickness = op.thickness;
+      if (op.mask !== undefined) board.mask = op.mask;
       if (op.copperLayers !== undefined) {
         const newCopperLayers = op.copperLayers;
         const newValidLayers = copperLayersOf({

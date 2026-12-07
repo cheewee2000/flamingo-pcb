@@ -56,6 +56,13 @@ describe("exportStep", () => {
     expect(Math.max(...zs(exportStep(rectBoard())))).toBe(1.6);
   });
 
+  it("draws the board in its solder mask colour, purple when it does not say", () => {
+    expect(exportStep(rectBoard())).toContain("COLOUR_RGB('',0.29,0.137,0.251)");
+    expect(exportStep({ ...rectBoard(), mask: "white" })).toContain("COLOUR_RGB('',0.941,0.941,0.925)");
+    // the module keeps no colour from the board before
+    expect(exportStep(rectBoard())).toContain("COLOUR_RGB('',0.29,0.137,0.251)");
+  });
+
   it("handles a board without an outline by emitting no solids", () => {
     const step = exportStep(newBoard("empty", 2));
     expect(step).toContain("SHAPE_REPRESENTATION");

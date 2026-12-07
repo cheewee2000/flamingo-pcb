@@ -29,6 +29,7 @@ import type {
   Zone,
 } from '@flamingo/engine';
 import {
+  MASKS,
   boardBBox,
   fillAllZones,
   isFullyRouted,
@@ -1008,6 +1009,16 @@ export function createMcpServer(ctx: McpContext): McpServer {
       inputSchema: { thickness: z.number().positive().max(10).describe('Board thickness in mm, e.g. 0.8, 1.6, 2.0') },
     },
     ({ thickness }) => applyAndReport(ctx, { op: 'setBoardMeta', thickness }, () => `Board thickness ${thickness} mm`),
+  );
+
+  server.registerTool(
+    'set_board_mask',
+    {
+      description:
+        'Set the solder mask colour (purple on a new board). It is a fab order setting: Gerbers do not carry it, so order the same colour. The 3D view and the STEP exports draw the board in it, with the silk ink a fab prints on that mask (black on white).',
+      inputSchema: { mask: z.enum(Object.keys(MASKS) as [keyof typeof MASKS, ...(keyof typeof MASKS)[]]).describe('Solder mask colour') },
+    },
+    ({ mask }) => applyAndReport(ctx, { op: 'setBoardMeta', mask }, () => `Solder mask ${mask}`),
   );
 
   server.registerTool(
