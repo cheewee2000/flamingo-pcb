@@ -42,4 +42,6 @@ export interface CopperItem {
   group?: PolyGroup;
   /** Hole items only: plated annulus (true) vs bare NPTH drill (false). */
   plated?: boolean;
+  /** Hole items only: the polygon is the hole's countersink on this layer, not its drill/annulus. */
+  countersink?: boolean;
 }

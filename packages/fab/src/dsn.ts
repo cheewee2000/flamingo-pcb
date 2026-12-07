@@ -35,6 +35,7 @@ import {
   allHoles,
   holeSlotCenterline,
   capsulePolygon,
+  countersinkRadiusOn,
 } from '@flamingo/engine';
 
 const HOST_CAD = 'flamingo';
@@ -397,11 +398,14 @@ export function exportDSN(b: Board, opts: ExportDSNOptions = {}): string {
   for (const h of allHoles(b)) {
     const { start, end } = holeSlotCenterline(h);
     const r = (h.plated ? h.padDiameter : h.drill) / 2 + dnc.clearance;
-    const coords = capsulePolygon(start, end, r)
-      .map((p) => `${um(p.x)} ${um(p.y)}`)
-      .join(' ');
-    for (const layer of L) out.push(`    (keepout "" (polygon ${layer} 0 ${coords}))`);
-    out.push(`    (via_keepout "" (polygon signal 0 ${coords}))`);
+    const ring = (radius: number): string =>
+      capsulePolygon(start, end, radius)
+        .map((p) => `${um(p.x)} ${um(p.y)}`)
+        .join(' ');
+    // A countersink widens the fence on the layers it cuts (and for vias, which span them all).
+    const csOn = (layer: LayerId): number => Math.max(r, countersinkRadiusOn(h, layer) + dnc.clearance);
+    for (const layer of L) out.push(`    (keepout "" (polygon ${layer} 0 ${ring(csOn(layer))}))`);
+    out.push(`    (via_keepout "" (polygon signal 0 ${ring(Math.max(...L.map(csOn)))}))`);
   }
   const allViaNames = [...viaStacks.keys()];
   if (allViaNames.length > 0) out.push(`    (via ${allViaNames.join(' ')})`);

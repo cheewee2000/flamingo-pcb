@@ -15,9 +15,12 @@
  */
 
 import * as THREE from 'three';
-import type { Board, ComponentInst, PathSeg, Point } from '@flamingo/engine';
+import type { Board, ComponentInst, MountingHole, PathSeg, Point } from '@flamingo/engine';
 import {
+  BOARD_THICKNESS,
   bboxOf,
+  countersinkDepth,
+  countersinkError,
   componentLabelPlacement,
   componentLabelHidden,
   componentSilkHidden,
@@ -36,7 +39,7 @@ import type { SilkGroup } from '@flamingo/engine';
 import { DEFAULT_SILK_TO_PAD, RULESETS, silkClearanceUnion } from '@flamingo/engine';
 import { boardSilkTextSpec, buildSilkTextMesh, footprintSilkTextSpec } from './silktext.js';
 
-export const BOARD_T = 1.6;
+export const BOARD_T = BOARD_THICKNESS;
 
 // ---------------------------------------------------------------------------
 // Materials (a finished, mask-coated board — purple mask, gold ENIG pads).
@@ -44,6 +47,9 @@ export const BOARD_T = 1.6;
 
 /** Solder-mask coat = the visible top/bottom face of the substrate. */
 const MAT_MASK = new THREE.MeshStandardMaterial({ color: 0x4a2340, roughness: 0.55, metalness: 0.12 });
+/** The walls of a countersunk hole, which are seen from inside the hole. */
+const MAT_MASK_CUT = MAT_MASK.clone();
+MAT_MASK_CUT.side = THREE.DoubleSide;
 /** Copper (zone fills / pours) seen *through* the mask: a warmer, lighter
  * purple relief so the routing reads without exposing bare copper. */
 const MAT_MASK_COPPER = new THREE.MeshStandardMaterial({ color: 0x7c3a5e, roughness: 0.5, metalness: 0.35 });
@@ -189,6 +195,37 @@ function plate(ring: Point[], z0: number, depth: number, mat: THREE.Material, ho
   return m;
 }
 
+/**
+ * A countersunk hole. The substrate is punched right through at the
+ * countersink diameter (`ring`), and this puts back what the cut leaves: the
+ * cone, the bore below it, and the far face's annulus round the bore.
+ */
+function countersunkHole(h: MountingHole, ring: Point[]): THREE.Group {
+  const r = h.drill / 2;
+  const R = h.countersink!.diameter / 2;
+  const top = h.countersink!.side === 'top';
+  const zFace = top ? BOARD_T : 0;
+  const zFoot = top ? BOARD_T - countersinkDepth(h) : countersinkDepth(h);
+  const zFar = top ? 0 : BOARD_T;
+  const n = ring.length; // same facets as the punched ring, so no slivers show
+  const g = new THREE.Group();
+  g.position.set(h.at.x, h.at.y, 0);
+  // Open wall about +z from (rA, zA) to (rB, zB).
+  const wall = (rA: number, zA: number, rB: number, zB: number): void => {
+    const [lo, hi] = zA < zB ? [{ r: rA, z: zA }, { r: rB, z: zB }] : [{ r: rB, z: zB }, { r: rA, z: zA }];
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(hi.r, lo.r, hi.z - lo.z, n, 1, true, Math.PI / 2), MAT_MASK_CUT);
+    m.rotation.x = Math.PI / 2;
+    m.position.z = (lo.z + hi.z) / 2;
+    g.add(m);
+  };
+  wall(R, zFace, r, zFoot);
+  wall(r, zFoot, r, zFar);
+  const annulus = new THREE.Mesh(new THREE.RingGeometry(r, R, n), MAT_MASK_CUT);
+  annulus.position.z = zFar;
+  g.add(annulus);
+  return g;
+}
+
 /** Oriented flat box for a straight track segment (like the old InstancedMesh). */
 function trackPlate(a: Point, b: Point, width: number, z: number): THREE.Mesh {
   const dx = b.x - a.x;
@@ -243,10 +280,17 @@ export function buildBoardGroup(board: Board): BoardGeometry {
   // substrate here, and the copper coats below (zone fills span the board and
   // would otherwise tent them shut). Kept separate so the copper loop can reuse
   // the same rings. `at` is the containment probe for which island to punch.
-  const holeCuts: { ring: Point[]; at: Point }[] = [];
+  // `punch` is what the substrate loses when that is more than the drill: a
+  // countersunk hole's whole countersink circle (see countersunkHole).
+  const holeCuts: { ring: Point[]; at: Point; punch?: Point[] }[] = [];
   for (const h of allHoles(board)) {
     const { start, end } = holeSlotCenterline(h);
-    holeCuts.push({ ring: capsuleRing(start, end, h.drill / 2), at: h.at });
+    const cut: (typeof holeCuts)[number] = { ring: capsuleRing(start, end, h.drill / 2), at: h.at };
+    if (h.countersink && !countersinkError(h)) {
+      cut.punch = circleRing(h.at, h.countersink.diameter / 2);
+      group.add(countersunkHole(h, cut.punch));
+    }
+    holeCuts.push(cut);
     if (h.plated && start.x === end.x && start.y === end.y) barrels.push({ at: h.at, r: h.drill / 2 + 0.2 });
   }
 
@@ -260,7 +304,7 @@ export function buildBoardGroup(board: Board): BoardGeometry {
       }
     }
   }
-  for (const ring of holeCuts.map((h) => h.ring)) {
+  for (const ring of holeCuts.map((h) => h.punch ?? h.ring)) {
     const path = new THREE.Path(ring.map((p) => new THREE.Vector2(p.x, p.y)));
     path.closePath();
     shape.holes.push(path);

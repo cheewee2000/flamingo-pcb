@@ -14,7 +14,7 @@
  */
 
 import polygonClipping from 'polygon-clipping';
-import type { Point, PathSeg, Pad, ComponentInst, Track, Board, MountingHole } from './types.js';
+import type { Point, PathSeg, Pad, ComponentInst, Track, Board, MountingHole, LayerId } from './types.js';
 
 const CHORD_ERROR_MM = 0.01;
 const MIN_CIRCLE_SEGMENTS = 16;
@@ -724,6 +724,53 @@ export function padDrillCenterline(c: ComponentInst, pad: Pad): { start: Point; 
     start: { x: world.at.x - dir.x * half, y: world.at.y - dir.y * half },
     end: { x: world.at.x + dir.x * half, y: world.at.y + dir.y * half },
   };
+}
+
+/**
+ * Finished board thickness in mm. The only stackup fact Flamingo models: the
+ * 3D viewer and the STEP export extrude the board by it.
+ */
+export const BOARD_THICKNESS = 1.6;
+
+/** Tangent of half a countersink's included angle (default 90 degrees). */
+function countersinkSlope(h: MountingHole): number {
+  return Math.tan((((h.countersink?.angle ?? 90) / 2) * Math.PI) / 180);
+}
+
+/** How deep a hole's countersink cone goes below its face, in mm (0 = none). */
+export function countersinkDepth(h: MountingHole): number {
+  return h.countersink ? (h.countersink.diameter - h.drill) / 2 / countersinkSlope(h) : 0;
+}
+
+/** Why a hole's countersink cannot be made, or null (also when it has none). */
+export function countersinkError(h: MountingHole): string | null {
+  const c = h.countersink;
+  if (!c) return null;
+  const angle = c.angle ?? 90;
+  if (c.side !== 'top' && c.side !== 'bottom') return 'countersink side must be "top" or "bottom"';
+  if (isSlot(h)) return 'a countersink needs a round hole: this hole is a slot (slotLength > drill)';
+  if (!(c.diameter > h.drill)) return `countersink diameter (${c.diameter}) must be > drill (${h.drill})`;
+  if (!(angle > 0 && angle < 180)) return `countersink angle (${angle}) must be between 0 and 180 degrees`;
+  const depth = countersinkDepth(h);
+  if (!(depth < BOARD_THICKNESS)) {
+    return `countersink is ${depth.toFixed(2)}mm deep, which is not less than the ${BOARD_THICKNESS}mm board`;
+  }
+  return null;
+}
+
+/**
+ * Radius of board a hole's countersink removes on a copper layer. Take the
+ * larger of this and the hole's own radius: on the far outer layer it is
+ * below the drill radius unless the cone goes right through the board.
+ * ponytail: there is no stackup, so the depth of an inner layer is unknown and
+ * every inner layer gets the full face radius, like the outer layer of the
+ * countersunk side. Taper it by layer depth once boards carry a stackup.
+ */
+export function countersinkRadiusOn(h: MountingHole, layer: LayerId): number {
+  const c = h.countersink;
+  if (!c) return 0;
+  const farLayer = c.side === 'top' ? 'B.Cu' : 'F.Cu';
+  return c.diameter / 2 - (layer === farLayer ? BOARD_THICKNESS * countersinkSlope(h) : 0);
 }
 
 /**

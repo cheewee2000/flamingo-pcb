@@ -4,7 +4,8 @@
  *
  * `exportStep` (blocks): the board is an extruded prism of the outline
  * (1.6mm) with every drill (mounting holes, slots, through-hole pad drills,
- * vias) cut through it; each component is an extruded courtyard bounding box
+ * vias) cut through it and every mounting-hole countersink cut as a cone
+ * (CONICAL_SURFACE, see cutCountersink); each component is an extruded courtyard bounding box
  * at the per-package height heuristic shared with the 3D viewer —
  * mechanically accurate for enclosure work, not a cosmetic model.
  *
@@ -24,9 +25,12 @@
  * as one part with named solid bodies.
  */
 
-import type { Board, ComponentInst, Pad, Point } from "@flamingo/engine";
+import type { Board, ComponentInst, MountingHole, Pad, Point } from "@flamingo/engine";
 import {
+  BOARD_THICKNESS,
   bboxOf,
+  countersinkDepth,
+  countersinkError,
   capsulePolygon,
   componentLabelPlacement,
   componentLabelHidden,
@@ -72,7 +76,7 @@ function onSide(c: ComponentInst, side: ExportSide): boolean {
   return side === "both" || (c.side === "bottom") === (side === "bottom");
 }
 
-export const BOARD_T = 1.6;
+export const BOARD_T = BOARD_THICKNESS;
 
 function componentHeight(c: ComponentInst): number {
   const r = c.refdes;
@@ -150,6 +154,8 @@ type RGB = [number, number, number];
 
 type Surface =
   | { kind: "plane"; origin: P3; normal: P3; ref: P3 }
+  /** Concave cone (a countersink): radius `r` at height `z`, widening by `semiAngle` (radians) upward or downward. */
+  | { kind: "cone"; center: Point; z: number; r: number; semiAngle: number; up: boolean }
   | {
       kind: "cylinder";
       center: Point;
@@ -524,22 +530,89 @@ function hasOutline(board: Board): boolean {
   }
 }
 
+/**
+ * Turn hole `h`'s straight bore in the board prism `faces` into a countersunk
+ * one, keeping the shell closed: the bore's ring in the cap on the countersunk
+ * face widens to the countersink diameter, the bore's two half-cylinders stop
+ * at the foot of the cone, and two half-cone faces join them.
+ */
+function cutCountersink(faces: Face[], h: MountingHole): void {
+  const cs = h.countersink!;
+  const c = h.at;
+  const r = h.drill / 2;
+  const R = cs.diameter / 2;
+  const top = cs.side === "top";
+  const zFace = top ? BOARD_T : 0;
+  const zFoot = top ? BOARD_T - countersinkDepth(h) : countersinkDepth(h);
+  const about = (p?: Point): boolean => !!p && p.x === c.x && p.y === c.y;
+  // The bore is a circleLoop: its two vertices sit at c.x -/+ radius.
+  const at = (e: { rad: number; z: number }, sign: number): P3 => ({
+    x: c.x + sign * e.rad,
+    y: c.y,
+    z: e.z,
+  });
+
+  for (const face of faces) {
+    const s = face.surface;
+    if (s.kind === "plane" && s.origin.z === zFace && s.normal.z !== 0) {
+      for (const loop of face.loops) {
+        if (!loop.every((v) => about(v.arc?.center))) continue;
+        for (const v of loop)
+          v.p = at({ rad: R, z: zFace }, Math.sign(v.p.x - c.x));
+      }
+    } else if (
+      s.kind === "cylinder" &&
+      about(s.center) &&
+      Math.abs(s.r - r) < 1e-9
+    ) {
+      for (const loop of face.loops)
+        for (const v of loop) if (v.p.z === zFace) v.p = { ...v.p, z: zFoot };
+    }
+  }
+
+  // Same two clockwise half-turns as the bore (0 -> pi -> 0), wound like a
+  // prism wall: along the lower circle, up, back along the upper circle, down.
+  const [lo, hi] = top
+    ? [{ rad: r, z: zFoot }, { rad: R, z: zFace }]
+    : [{ rad: R, z: zFace }, { rad: r, z: zFoot }];
+  for (const sx of [1, -1]) {
+    faces.push({
+      loops: [
+        [
+          { p: at(lo, sx), arc: { center: c, cw: true } },
+          { p: at(lo, -sx) },
+          { p: at(hi, -sx), arc: { center: c, cw: false } },
+          { p: at(hi, sx) },
+        ],
+      ],
+      surface: {
+        kind: "cone",
+        center: c,
+        z: zFoot,
+        r,
+        semiAngle: (((cs.angle ?? 90) / 2) * Math.PI) / 180,
+        up: top,
+      },
+    });
+  }
+}
+
 function boardPrism(board: Board, inc: ExportInclude): Solid | null {
   try {
     outlineToPolygon(board.outline); // validates closure/gaps
   } catch {
     return null; // no/malformed outline: nothing meaningful to export
   }
-  return {
-    name: board.name,
-    faces: prismFaces(
-      outlineLoop(board.outline),
-      drillLoops(board, inc),
-      0,
-      BOARD_T,
-    ),
-    color: COL_MASK,
-  };
+  const faces = prismFaces(
+    outlineLoop(board.outline),
+    drillLoops(board, inc),
+    0,
+    BOARD_T,
+  );
+  // A countersink that cannot be cut (see countersinkError) stays a plain bore.
+  for (const h of inc.mnt ? board.holes : [])
+    if (h.countersink && !countersinkError(h)) cutCountersink(faces, h);
+  return { name: board.name, faces, color: COL_MASK };
 }
 
 function componentBlock(c: ComponentInst): Solid | null {
@@ -1069,6 +1142,17 @@ function writeStep(name: string, solids: Solid[]): string {
           `AXIS2_PLACEMENT_3D('',#${o},#${dir(s.normal.x, s.normal.y, s.normal.z)},#${dir(s.ref.x, s.ref.y, s.ref.z)})`,
         );
         surf = id(`PLANE('',#${ax})`);
+      } else if (s.kind === "cone") {
+        // STEP's cone widens along its axis, so the axis points from the foot
+        // of the countersink to the board face. A hole wall is concave.
+        const o = id(
+          `CARTESIAN_POINT('',(${fmt(s.center.x)},${fmt(s.center.y)},${fmt(s.z)}))`,
+        );
+        const ax = id(
+          `AXIS2_PLACEMENT_3D('',#${o},#${dir(0, 0, s.up ? 1 : -1)},#${dir(1, 0, 0)})`,
+        );
+        surf = id(`CONICAL_SURFACE('',#${ax},${fmt(s.r)},${s.semiAngle})`);
+        sameSense = false;
       } else {
         const o = id(
           `CARTESIAN_POINT('',(${fmt(s.center.x)},${fmt(s.center.y)},${fmt(s.z)}))`,

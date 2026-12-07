@@ -54,6 +54,91 @@ describe("exportStep", () => {
   });
 });
 
+/**
+ * Closed-shell check on the solid named `name`: every edge of its shell is
+ * used by exactly two faces, once in each direction.
+ */
+function expectClosedSolid(step: string, name: string): void {
+  const entity = new Map<number, string>();
+  for (const m of step.matchAll(/^#(\d+)=(.*);$/gm)) entity.set(Number(m[1]), m[2]);
+  const refs = (id: number): number[] =>
+    [...entity.get(id)!.matchAll(/#(\d+)/g)].map((m) => Number(m[1]));
+  const brep = [...entity].find(([, e]) =>
+    e.startsWith(`MANIFOLD_SOLID_BREP('${name}'`),
+  )!;
+  const [shell] = refs(brep[0]);
+  const uses = new Map<number, string[]>();
+  for (const face of refs(shell)) {
+    for (const bound of refs(face).filter((id) => /^FACE_(OUTER_)?BOUND/.test(entity.get(id)!))) {
+      for (const oriented of refs(refs(bound)[0])) {
+        const text = entity.get(oriented)!;
+        const edge = refs(oriented)[0];
+        uses.set(edge, [...(uses.get(edge) ?? []), text.endsWith(".T.)") ? "T" : "F"]);
+      }
+    }
+  }
+  expect(uses.size).toBeGreaterThan(0);
+  for (const [edge, dirs] of uses) expect([edge, dirs.sort()]).toEqual([edge, ["F", "T"]]);
+}
+
+describe("countersunk holes", () => {
+  function sunkBoard(): Board {
+    const board = rectBoard(); // h1: plain 2.2mm hole at (5,5)
+    board.holes.push({
+      id: "bot",
+      at: { x: 12, y: 8 },
+      drill: 2.2,
+      padDiameter: 2.2,
+      plated: false,
+      countersink: { diameter: 4.4, side: "bottom" },
+    });
+    board.holes.push({
+      id: "top",
+      at: { x: 22, y: 12 },
+      drill: 3.2,
+      padDiameter: 3.2,
+      plated: false,
+      countersink: { diameter: 5.6, angle: 82, side: "top" },
+    });
+    return board;
+  }
+
+  it("the plain board (no countersink) passes the closed-shell check", () => {
+    expectClosedSolid(exportStep(rectBoard()), "steptest");
+  });
+
+  it("cuts each cone into the board and keeps it one closed solid, in both exports", () => {
+    for (const step of [
+      exportStep(sunkBoard()),
+      exportStepDetail(sunkBoard(), new Map()),
+    ]) {
+      expectClosedSolid(step, "steptest");
+      // Two half-cones per countersink, on top of the plain prism's 8 faces
+      // and the two half-cylinders each of the two new bores.
+      expect([...step.matchAll(/CONICAL_SURFACE/g)].length).toBe(4);
+      expect([...step.matchAll(/MANIFOLD_SOLID_BREP\('steptest'/g)].length).toBe(1);
+      // Bottom cone: 1.1mm radius at its foot (z = 1.1), opening downward.
+      expect(step).toMatch(/CARTESIAN_POINT\('',\(12\.,8\.,1\.1\)\)/);
+      expect(step).toContain("CONICAL_SURFACE('',");
+      // Its mouth is a 2.2mm-radius circle on the bottom face (z = 0).
+      expect(step).toContain("CARTESIAN_POINT('',(14.2,8.,0.))");
+      expect(step).toContain("CARTESIAN_POINT('',(9.8,8.,0.))");
+      // The top cone's mouth: 2.8mm radius at z = 1.6.
+      expect(step).toContain("CARTESIAN_POINT('',(24.8,12.,1.6))");
+    }
+  });
+
+  it("leaves the bore plain when mounting holes are excluded or the cone cannot be cut", () => {
+    const off = exportStep(sunkBoard(), { include: { mnt: false } });
+    expect(off).not.toContain("CONICAL_SURFACE");
+    const deep = sunkBoard();
+    deep.holes[1].countersink = { diameter: 9, side: "bottom" };
+    const step = exportStep(deep);
+    expect([...step.matchAll(/CONICAL_SURFACE/g)].length).toBe(2); // only the top one
+    expectClosedSolid(step, "steptest");
+  });
+});
+
 describe("exportStepDetail", () => {
   it("emits copper, silk, and mesh solids with presentation colors", () => {
     const board = rectBoard();

@@ -42,6 +42,18 @@ node packages/server/dist/cli.js serve board.flamingo   # prints "Flamingo v0.1.
    sizes per net.
 4. **Board features.** `add_zone` (copper pour), `add_mounting_hole`,
    `add_silk_text`, `add_keepout`. `remove_item` by id.
+   **Countersinks:** `add_mounting_hole` takes `countersink: { diameter,
+   angle?, side }` (mm across at the board face, included angle in degrees,
+   default 90, `top` or `bottom`) on a round hole, for a flat-head screw. It
+   is drawn as a dashed circle in 2D, cut into the board in the 3D view and
+   both STEP exports, kept clear of pour copper, and `run_drc` flags copper in
+   it (`clearance`: on that face and on every inner layer, since boards carry
+   no stackup) and any courtyard on that face over it (`courtyard-overlap`).
+   The drill files cannot hold a countersink: `export_fab` drills the hole
+   plain and lists the countersinks in its reply and in
+   `<board>-countersinks.txt` inside `gerbers.zip` for the board house. To
+   change a hole, `remove_item` it (ids are in `get_board_state`) and add it
+   again, or edit it in the UI's hole inspector.
    **Silk graphics:** `add_silk_graphic` imports an SVG (file path or inline)
    as one editable *silk group* -- filled shapes become real filled Gerber
    regions (no hatching), strokes become lines. `edit_silk_group` moves /

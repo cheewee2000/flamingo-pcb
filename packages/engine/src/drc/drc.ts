@@ -5,7 +5,7 @@
 
 import type { Board } from '../types.js';
 import { copperLayersOf, padCopperLayers } from '../layers.js';
-import { expandTrack, padOutline, allHoles, holeSlotCenterline, capsulePolygon, groupFillRings } from '../geometry.js';
+import { expandTrack, padOutline, allHoles, holeSlotCenterline, capsulePolygon, groupFillRings, countersinkRadiusOn } from '../geometry.js';
 import { RULESETS } from './rules.js';
 import type { RuleSet } from './rules.js';
 import type { CopperItem, DrcViolation } from './types.js';
@@ -19,6 +19,7 @@ import { check as viaDiameterCheck } from './checks/viaDiameter.js';
 import { check as copperToEdgeCheck } from './checks/copperToEdge.js';
 import { check as keepoutCheck } from './checks/keepout.js';
 import { check as holeToHoleCheck } from './checks/holeToHole.js';
+import { check as countersinkCheck } from './checks/countersink.js';
 import { check as courtyardOverlapCheck } from './checks/courtyardOverlap.js';
 import { check as silkOverPadCheck, clipAdvisories as silkClipAdvisories } from './checks/silkOverPad.js';
 import { check as unconnectedCheck } from './checks/unconnected.js';
@@ -72,8 +73,17 @@ export function buildCopperItems(b: Board): CopperItem[] {
 
   for (const h of allHoles(b)) {
     const { start, end } = holeSlotCenterline(h);
-    const polygon = capsulePolygon(start, end, (h.plated ? h.padDiameter : h.drill) / 2);
-    for (const layer of cu) items.push({ kind: 'hole', net: '', ref: h.id, polygon, layer, plated: h.plated });
+    const r = (h.plated ? h.padDiameter : h.drill) / 2;
+    const polygon = capsulePolygon(start, end, r);
+    for (const layer of cu) {
+      // A countersink removes the board out to its own radius on the layers it cuts.
+      const cs = countersinkRadiusOn(h, layer);
+      if (cs > r) {
+        items.push({ kind: 'hole', net: '', ref: h.id, polygon: capsulePolygon(start, end, cs), layer, plated: h.plated, countersink: true });
+      } else {
+        items.push({ kind: 'hole', net: '', ref: h.id, polygon, layer, plated: h.plated });
+      }
+    }
   }
 
   for (const z of b.zones) {
@@ -103,6 +113,7 @@ const CHECKS: CheckFn[] = [
   copperToEdgeCheck,
   keepoutCheck,
   holeToHoleCheck,
+  countersinkCheck,
   courtyardOverlapCheck,
   silkOverPadCheck,
   unconnectedCheck,

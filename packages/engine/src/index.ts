@@ -15,6 +15,7 @@ export type {
   Zone,
   Keepout,
   MountingHole,
+  Countersink,
   SilkText,
   Dimension,
   SilkLine,
@@ -91,6 +92,10 @@ export {
   footprintHoles,
   allHoles,
   capsulePolygon,
+  BOARD_THICKNESS,
+  countersinkDepth,
+  countersinkError,
+  countersinkRadiusOn,
 } from './geometry.js';
 export type { PolyGroup } from './geometry.js';
 

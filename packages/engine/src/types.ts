@@ -201,6 +201,17 @@ export interface MountingHole {
   slotLength?: number;
   /** Orientation of the slot's long axis in degrees CCW (0 = along +x). Default 0. */
   rotation?: number;
+  /** Conical countersink cut into one face of the board. Round holes only. */
+  countersink?: Countersink;
+}
+
+export interface Countersink {
+  /** Diameter across the cone at the board face, in mm (> the hole's drill). */
+  diameter: number;
+  /** Included angle of the cone in degrees. Default 90. */
+  angle?: number;
+  /** The board face the cone is cut into. */
+  side: 'top' | 'bottom';
 }
 
 export interface SilkText {

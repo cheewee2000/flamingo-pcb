@@ -732,6 +732,15 @@ export function draw(board: Board, state: AppState, ctx: CanvasRenderingContext2
     } else {
       strokeCircle(ctx, view, h.at, h.drill / 2, EDGE_COLOR, 0.1);
     }
+    // Countersink: a dashed circle in the colour of the face it is cut into
+    // (same as engine render.ts), shown with that face's copper layer.
+    const csLayer: LayerId = h.countersink?.side === 'top' ? 'F.Cu' : 'B.Cu';
+    if (h.countersink && vis[csLayer] !== false) {
+      ctx.save();
+      ctx.setLineDash([0.4 * view.scale, 0.25 * view.scale]);
+      strokeCircle(ctx, view, h.at, h.countersink.diameter / 2, COPPER_COLOR[csLayer]!, 0.1);
+      ctx.restore();
+    }
   }
 
   // ---- silk: footprint items + refdes labels + board-level SilkText ----
