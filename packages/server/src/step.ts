@@ -113,6 +113,8 @@ export function componentBox(
   // pad itself is the whole part. No body box in STEP.
   if (c.footprint.pads.length <= 1 && c.footprint.silk.length === 0)
     return null;
+  // A footprint left empty (value "DNP") is pads only: nothing is soldered there.
+  if (c.fields?.value === "DNP") return null;
   const pts: Point[] = [];
   for (const ring of c.footprint.courtyard ?? [])
     pts.push(...componentTransformPoints(c, ring));

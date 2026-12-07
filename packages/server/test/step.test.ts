@@ -241,3 +241,21 @@ describe("exportStepDetail", () => {
     for (const ref of referenced) expect(defined.has(ref)).toBe(true);
   });
 });
+
+describe("a footprint left empty (value DNP)", () => {
+  it("has no body, where the same footprint fitted has one", async () => {
+    const { componentBox } = await import("../src/step.js");
+    const pad = (n: string, x: number) => ({ number: n, shape: "rect" as const, at: { x, y: 0 }, rotation: 0, size: { w: 0.5, h: 0.5 }, layer: "top" as const });
+    const c = {
+      refdes: "C1",
+      lcsc: "",
+      footprint: { name: "fp", lcsc: "", pads: [pad("1", -0.5), pad("2", 0.5)], silk: [], courtyard: [] },
+      at: { x: 5, y: 5 },
+      rotation: 0,
+      side: "top" as const,
+      fields: { value: "100nF" },
+    };
+    expect(componentBox(c)).not.toBeNull();
+    expect(componentBox({ ...c, fields: { value: "DNP" } })).toBeNull();
+  });
+});
