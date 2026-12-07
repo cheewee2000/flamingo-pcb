@@ -47,6 +47,15 @@ describe("exportStep", () => {
     expect([...step.matchAll(/EDGE_CURVE/g)].length).toBe(18);
   });
 
+  it("draws the board as thick as the board says, 1.6 mm when it does not", () => {
+    const zs = (step: string): number[] =>
+      [...step.matchAll(/CARTESIAN_POINT\('',\(([^)]*)\)\)/g)].map((m) => Number(m[1].split(",")[2]));
+    expect(Math.max(...zs(exportStep(rectBoard())))).toBe(1.6);
+    expect(Math.max(...zs(exportStep({ ...rectBoard(), thickness: 2 })))).toBe(2);
+    // the module keeps no thickness from the board before
+    expect(Math.max(...zs(exportStep(rectBoard())))).toBe(1.6);
+  });
+
   it("handles a board without an outline by emitting no solids", () => {
     const step = exportStep(newBoard("empty", 2));
     expect(step).toContain("SHAPE_REPRESENTATION");

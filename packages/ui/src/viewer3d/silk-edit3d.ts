@@ -49,10 +49,10 @@ export interface SilkEdit3D {
 
 const SELECT_COLOR = 0x4da6ff;
 const DRAG_THRESHOLD_PX = 4;
-const SILK_TOP_Z = BOARD_T + 0.09;
 const SILK_BOT_Z = -0.095;
+const silkTopZ = (): number => BOARD_T + 0.09;   // the board's thickness can change under the editor
 
-const silkZ = (layer: SilkGroup['layer']): number => (layer === 'B.Silk' ? SILK_BOT_Z : SILK_TOP_Z);
+const silkZ = (layer: SilkGroup['layer']): number => (layer === 'B.Silk' ? SILK_BOT_Z : silkTopZ());
 
 export function attachSilkEditing(opts: {
   canvas: HTMLCanvasElement;
@@ -385,7 +385,7 @@ export function attachSilkEditing(opts: {
   return {
     refresh,
     pickBoardPoint(clientX: number, clientY: number): Point | null {
-      return rayPoint(clientX, clientY, viewingTop() ? SILK_TOP_Z : SILK_BOT_Z);
+      return rayPoint(clientX, clientY, viewingTop() ? silkTopZ() : SILK_BOT_Z);
     },
     dispose(): void {
       viewport.removeEventListener('pointerdown', onPointerDown, { capture: true });

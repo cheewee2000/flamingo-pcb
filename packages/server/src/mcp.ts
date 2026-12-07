@@ -969,6 +969,16 @@ export function createMcpServer(ctx: McpContext): McpServer {
   );
 
   server.registerTool(
+    'set_board_thickness',
+    {
+      description:
+        'Set the finished board thickness in mm (1.6 on a new board). It is a fab order setting: Gerbers do not carry it, so order the same thickness. The 3D view and the STEP exports draw the board this thick, with top-side parts on its top face.',
+      inputSchema: { thickness: z.number().positive().max(10).describe('Board thickness in mm, e.g. 0.8, 1.6, 2.0') },
+    },
+    ({ thickness }) => applyAndReport(ctx, { op: 'setBoardMeta', thickness }, () => `Board thickness ${thickness} mm`),
+  );
+
+  server.registerTool(
     'add_keepout',
     {
       description: 'Add a keepout area blocking copper and/or vias.',

@@ -33,10 +33,11 @@ import {
   silkGroupWorld,
 } from '@flamingo/engine';
 import type { SilkGroup } from '@flamingo/engine';
-import { DEFAULT_SILK_TO_PAD, RULESETS, silkClearanceUnion } from '@flamingo/engine';
+import { boardThickness, DEFAULT_SILK_TO_PAD, RULESETS, silkClearanceUnion } from '@flamingo/engine';
 import { boardSilkTextSpec, buildSilkTextMesh, footprintSilkTextSpec } from './silktext.js';
 
-export const BOARD_T = 1.6;
+/** The thickness of the board on screen: buildBoardGroup sets it from the board, first thing in a rebuild. */
+export let BOARD_T = 1.6;
 
 // ---------------------------------------------------------------------------
 // Materials (a finished, mask-coated board — purple mask, gold ENIG pads).
@@ -221,6 +222,7 @@ export interface BoardGeometry {
  * and dispose geometry on rebuild.
  */
 export function buildBoardGroup(board: Board): BoardGeometry {
+  BOARD_T = boardThickness(board);
   const group = new THREE.Group();
 
   // ---- substrate outline shape, with drills/slots punched out ----

@@ -3,7 +3,7 @@
  * in two flavours:
  *
  * `exportStep` (blocks): the board is an extruded prism of the outline
- * (1.6mm) with every drill (mounting holes, slots, through-hole pad drills,
+ * (the board's thickness, 1.6mm unless it says otherwise) with every drill (mounting holes, slots, through-hole pad drills,
  * vias) cut through it; each component is an extruded courtyard bounding box
  * at the per-package height heuristic shared with the 3D viewer —
  * mechanically accurate for enclosure work, not a cosmetic model.
@@ -27,6 +27,7 @@
 import type { Board, ComponentInst, Pad, Point } from "@flamingo/engine";
 import {
   bboxOf,
+  boardThickness,
   capsulePolygon,
   componentLabelPlacement,
   componentLabelHidden,
@@ -72,7 +73,9 @@ function onSide(c: ComponentInst, side: ExportSide): boolean {
   return side === "both" || (c.side === "bottom") === (side === "bottom");
 }
 
-export const BOARD_T = 1.6;
+// The thickness of the board being written: exportStep and exportStepDetail set it from
+// the board before they build anything (both run start to finish without a pause).
+let BOARD_T = 1.6;
 
 function componentHeight(c: ComponentInst): number {
   const r = c.refdes;
@@ -1134,6 +1137,7 @@ function writeStep(name: string, solids: Solid[]): string {
 
 /** Blocks flavour: drilled board prism + courtyard-box component bodies. */
 export function exportStep(board: Board, opts: StepOptions = {}): string {
+  BOARD_T = boardThickness(board);
   return writeStep(board.name.replace(/'/g, ""), boardSolids(board, opts));
 }
 
@@ -1147,6 +1151,7 @@ export function exportStepDetail(
   models: Map<string, MeshGroup[]>,
   opts: StepOptions = {},
 ): string {
+  BOARD_T = boardThickness(board);
   return writeStep(
     board.name.replace(/'/g, ""),
     detailSolids(board, models, opts),

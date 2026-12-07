@@ -36,7 +36,8 @@ node packages/server/dist/cli.js serve board.flamingo   # prints "Flamingo v0.1.
    `~/.flamingo/datasheets/`, plus a copy into the board's `datasheets/` dir) —
    read it before stating any specs.
 2. **Lay out.** `new_board` (2/4/6 layers) → `set_board_outline` (rect with
-   `cornerRadius`, polygon, or raw path) → `place_component` / `move_component`.
+   `cornerRadius`, polygon, or raw path) → `set_board_thickness` (mm, when it
+   is not 1.6) → `place_component` / `move_component`.
 3. **Connect.** `connect_pins` (net + `REFDES.PAD` refs) builds nets.
    `create_net_class` + `assign_net_class` set track width / clearance / via
    sizes per net.

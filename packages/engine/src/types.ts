@@ -285,6 +285,10 @@ export interface Board {
   formatVersion: 1;
   name: string;
   copperLayers: 2 | 4 | 6;
+  /** Finished board thickness in mm, a fab order setting. Absent on boards saved
+   * before it existed: read it as `boardThickness(board)` (1.6). The 3D view and
+   * the STEP exports draw the board this thick. */
+  thickness?: number;
   outline: PathSeg[];
   keepouts: Keepout[];
   holes: MountingHole[];

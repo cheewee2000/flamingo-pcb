@@ -866,6 +866,13 @@ describe('applyOp', () => {
   });
 
   describe('setBoardMeta', () => {
+    it('sets the thickness and refuses one that is not a real size', () => {
+      const result = applyOp(baseBoard(), { op: 'setBoardMeta', thickness: 2 });
+      expect(result.ok).toBe(true);
+      if (result.ok) expect(result.board.thickness).toBe(2);
+      expect(applyOp(baseBoard(), { op: 'setBoardMeta', thickness: 0 }).ok).toBe(false);
+    });
+
     it('updates the name', () => {
       const board = baseBoard();
       const result = applyOp(board, { op: 'setBoardMeta', name: 'renamed-board' });
