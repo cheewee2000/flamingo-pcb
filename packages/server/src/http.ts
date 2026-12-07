@@ -9,7 +9,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { Board, Op } from '@flamingo/engine';
-import { fillAllZones, parseBoard, renderSVG } from '@flamingo/engine';
+import { boardThickness, fillAllZones, parseBoard, renderSVG } from '@flamingo/engine';
 import { generateBOM, generateCPL, generateGerbers, zipFiles } from '@flamingo/fab';
 import type { Model3d } from '@flamingo/parts';
 import { extractModel3d, fetchJlcStock, fetchPart, fetchSymbol, readCache, searchParts } from '@flamingo/parts';
@@ -21,7 +21,7 @@ import type { RouteRunner } from './route.js';
 import { defaultRouteRunner } from './route.js';
 import type { ScreenshotOpts } from './screenshot.js';
 import { renderPNG } from './screenshot.js';
-import { BOARD_T, exportStep, exportStepDetail, stepHasSolids } from './step.js';
+import { exportStep, exportStepDetail, stepHasSolids } from './step.js';
 import { exportDxf, exportSvg } from './drawing.js';
 import type { ExportFormat, ExportQuery } from './export-opts.js';
 import { exportFileName, parseExportQuery } from './export-opts.js';
@@ -260,7 +260,7 @@ async function collectDetailModels(board: Board): Promise<Map<string, MeshGroup[
       parsedByUuid.set(m.uuid, groups);
     }
     if (groups.length === 0) continue;
-    out.set(c.refdes, placeMeshGroups(groups, m, { at: c.at, rotation: c.rotation, side: c.side }, BOARD_T));
+    out.set(c.refdes, placeMeshGroups(groups, m, { at: c.at, rotation: c.rotation, side: c.side }, boardThickness(board)));
   }
   return out;
 }

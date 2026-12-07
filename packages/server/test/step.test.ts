@@ -47,6 +47,15 @@ describe("exportStep", () => {
     expect([...step.matchAll(/EDGE_CURVE/g)].length).toBe(18);
   });
 
+  it("draws the board as thick as the board says, 1.6 mm when it does not", () => {
+    const zs = (step: string): number[] =>
+      [...step.matchAll(/CARTESIAN_POINT\('',\(([^)]*)\)\)/g)].map((m) => Number(m[1].split(",")[2]));
+    expect(Math.max(...zs(exportStep(rectBoard())))).toBe(1.6);
+    expect(Math.max(...zs(exportStep({ ...rectBoard(), thickness: 2 })))).toBe(2);
+    // the module keeps no thickness from the board before
+    expect(Math.max(...zs(exportStep(rectBoard())))).toBe(1.6);
+  });
+
   it("handles a board without an outline by emitting no solids", () => {
     const step = exportStep(newBoard("empty", 2));
     expect(step).toContain("SHAPE_REPRESENTATION");
@@ -129,6 +138,11 @@ describe("exportStepDetail", () => {
     expect(step).toContain("MANIFOLD_SOLID_BREP('F.Silk'"); // stroked silk (line + text)
     expect(step).toContain("MANIFOLD_SOLID_BREP('U9'"); // the mesh solid
     expect(step).toContain("COLOUR_RGB");
+    // The file carries the 3D viewer's colours (scene.ts): track copper under
+    // the mask, top silk, and the model's own Kd untouched.
+    expect(step).toContain("COLOUR_RGB('',0.608,0.286,0.463)");
+    expect(step).toContain("COLOUR_RGB('',0.949,0.929,0.631)");
+    expect(step).toContain("COLOUR_RGB('',0.1,0.2,0.3)");
     expect(step).toContain("STYLED_ITEM");
     expect(step).toContain(
       "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION",

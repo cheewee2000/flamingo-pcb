@@ -14,7 +14,7 @@ node packages/server/dist/cli.js serve board.flamingo   # prints "Flamingo v0.1.
 
 - Serves the live UI at `http://localhost:4242`, streams board changes over
   `/ws`, and exposes the MCP endpoint at `/mcp`.
-- `.mcp.json` (repo root) wires the `flamingo` MCP server to `/mcp` — its **44
+- `.mcp.json` (repo root) wires the `flamingo` MCP server to `/mcp` — its **45
   tools are available only while the server is running**. Start the server
   first, then use the tools.
 - Port override: `FLAMINGO_PORT`. Autoroute timeout override:
@@ -36,7 +36,8 @@ node packages/server/dist/cli.js serve board.flamingo   # prints "Flamingo v0.1.
    `~/.flamingo/datasheets/`, plus a copy into the board's `datasheets/` dir) —
    read it before stating any specs.
 2. **Lay out.** `new_board` (2/4/6 layers) → `set_board_outline` (rect with
-   `cornerRadius`, polygon, or raw path) → `place_component` / `move_component`.
+   `cornerRadius`, polygon, or raw path) → `set_board_thickness` (mm, when it
+   is not 1.6) → `place_component` / `move_component`.
 3. **Connect.** `connect_pins` (net + `REFDES.PAD` refs) builds nets.
    `create_net_class` + `assign_net_class` set track width / clearance / via
    sizes per net.

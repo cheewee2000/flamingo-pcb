@@ -25,6 +25,7 @@ import type {
 } from '@flamingo/engine';
 import {
   centerSilkGroupAt,
+  boardThickness,
   copperLayersOf,
   rescaleSilkGroupAboutCenter,
   setSilkGroupMirror,
@@ -442,6 +443,8 @@ export function initPanels(els: PanelEls, toolManager: ToolManager, actions: Pan
       div.append(kSpan, vSpan);
       els.boardInfo.appendChild(div);
     }
+    // Click to edit, like a selected item's rows: the 3D view and the STEP exports draw the board this thick.
+    els.boardInfo.children[2].after(numberRow('thickness', boardThickness(board), (v) => actions.sendOp({ op: 'setBoardMeta', thickness: v })));
   }
 
   // ---------------------------------------------------------------------------

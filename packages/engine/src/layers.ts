@@ -1,5 +1,8 @@
 import type { Board, LayerId, Pad } from './types.js';
 
+/** The board's finished thickness in mm (1.6 when the board does not say). */
+export const boardThickness = (b: Pick<Board, 'thickness'>): number => b.thickness ?? 1.6;
+
 /**
  * Get the copper layer IDs for a board based on its layer count.
  * @param b - Board

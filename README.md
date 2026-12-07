@@ -16,7 +16,7 @@ running DRC, and exporting a
 
 ## Features
 
-- **Prompt-first workflow over MCP** — 44 tools cover the whole flow: parts →
+- **Prompt-first workflow over MCP** — 45 tools cover the whole flow: parts →
   placement → nets → routing → DRC → fab export. No schematic step.
 - **Schematic for documentation** — nothing is drawn by hand: `export_schematic`
   (or Export → Schematic) lays out a readable schematic from the board netlist,
@@ -124,7 +124,7 @@ doing.
 
 ## MCP tools
 
-44 tools are served at `http://localhost:4242/mcp`:
+45 tools are served at `http://localhost:4242/mcp`:
 
 | Group | Tools |
 | --- | --- |
@@ -132,7 +132,7 @@ doing.
 | **Parts** | `parts_search`, `parts_get`, `datasheet_get` |
 | **Placement** | `place_component`, `move_component`, `remove_component`, `set_component_label`, `set_component_silk`, `set_cpl_rotation`, `set_pad_paste` |
 | **Connectivity** | `connect_pins`, `disconnect_pins`, `create_net_class`, `assign_net_class` |
-| **Board features** | `set_board_outline`, `add_zone`, `add_keepout`, `add_mounting_hole`, `add_silk_text`, `add_silk_line`, `add_silk_graphic`, `edit_silk_group`, `group_silk`, `ungroup_silk`, `remove_item` |
+| **Board features** | `set_board_outline`, `set_board_thickness`, `add_zone`, `add_keepout`, `add_mounting_hole`, `add_silk_text`, `add_silk_line`, `add_silk_graphic`, `edit_silk_group`, `group_silk`, `ungroup_silk`, `remove_item` |
 | **Routing / analysis** | `add_track`, `add_via`, `get_ratsnest`, `autoroute`, `unroute`, `widen_tracks`, `run_drc` |
 | **History** | `undo`, `redo` |
 | **Output** | `export_fab`, `export_step`, `export_schematic`, `screenshot` |

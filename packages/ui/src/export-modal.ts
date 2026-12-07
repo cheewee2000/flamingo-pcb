@@ -11,7 +11,7 @@
  */
 
 import type { Board } from '@flamingo/engine';
-import { allHoles } from '@flamingo/engine';
+import { allHoles, boardThickness } from '@flamingo/engine';
 
 type Format = 'step' | 'stephd' | 'dxf' | 'svg' | 'sch';
 type Preset = 'mech' | 'encl' | 'full' | 'custom';
@@ -82,8 +82,6 @@ const ELEMENTS: { key: Element; label3d: string; sub3d: string; label2d: string;
   { key: 'mnt', label3d: 'Mounting holes', sub3d: 'NPTH, cut through board', label2d: 'Mounting holes', sub2d: 'Drill circles' },
 ];
 
-/** Board thickness the STEP writer extrudes (packages/server/src/viewer3d.ts BOARD_T). */
-const BOARD_T_MM = 1.6;
 
 const DEFAULTS: Settings = {
   format: 'step',
@@ -407,7 +405,7 @@ export function createExportModal(deps: ExportModalDeps): ExportModal {
       row.setAttribute('aria-checked', String(on));
       row.addEventListener('click', () => toggle(e.key));
       let sub = three ? e.sub3d : e.sub2d;
-      if (three && e.key === 'board') sub = `${BOARD_T_MM} mm FR4 extrusion`;
+      if (three && e.key === 'board') sub = `${boardThickness(deps.getBoard() ?? {})} mm FR4 extrusion`;
       if (three && e.key === 'comps') sub = state.format === 'stephd' ? 'Real 3D models' : 'Bounding blocks';
       const text = el('span', 'exp-row-text');
       text.append(el('span', 'exp-row-label', three ? e.label3d : e.label2d), el('span', 'exp-row-sub', sub));

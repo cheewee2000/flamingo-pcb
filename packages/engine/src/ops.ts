@@ -79,7 +79,7 @@ export type Op =
   | { op: 'transaction'; ops: Op[] }
   | { op: 'unroute'; net?: string }
   | { op: 'widenTracks'; nets?: string[] }
-  | { op: 'setBoardMeta'; name?: string; copperLayers?: 2 | 4 | 6 };
+  | { op: 'setBoardMeta'; name?: string; copperLayers?: 2 | 4 | 6; thickness?: number };
 
 export interface OpResult {
   ok: true;
@@ -661,7 +661,11 @@ export function applyOp(b: Board, op: Op): OpResult | OpError {
     }
 
     case 'setBoardMeta': {
+      if (op.thickness !== undefined && !(Number.isFinite(op.thickness) && op.thickness > 0 && op.thickness <= 10)) {
+        return err(`Board thickness must be over 0 and at most 10 mm, got ${op.thickness}`);
+      }
       if (op.name !== undefined) board.name = op.name;
+      if (op.thickness !== undefined) board.thickness = op.thickness;
       if (op.copperLayers !== undefined) {
         const newCopperLayers = op.copperLayers;
         const newValidLayers = copperLayersOf({
