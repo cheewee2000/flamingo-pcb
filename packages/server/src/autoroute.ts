@@ -12,7 +12,9 @@
  *    gets nothing from Freerouting (the DSN declares every net so protected
  *    wiring keeps its class rules, but only the routed nets' copper is
  *    imported): only its missing connections are routed, at the net class
- *    width, by the native path router.
+ *    width, by the native path router. (When the path router is not
+ *    available, Freerouting routes those connections instead, with the locked
+ *    copper as protected wiring -- it is still never ripped up.)
  *  - Never a net its pour already joins: "is this net routed?" counts filled
  *    pours everywhere, the same answer DRC's unconnected check gives.
  *
@@ -148,8 +150,8 @@ export function splitNets(board: Board, names: Iterable<string>): { net: string;
 
 /**
  * Run the full autoroute pipeline against `doc` using `route` (Freerouting)
- * and `join` (the native path router; without one, locked nets and leftovers
- * are reported, not routed). Throws an Error with a human-readable message on
+ * and `join` (the native path router; without one, Freerouting also completes
+ * the nets with locked copper, and its own leftovers are reported). Throws an Error with a human-readable message on
  * any failure, in which case the document is unchanged.
  */
 export async function runAutoroute(
@@ -249,14 +251,13 @@ async function runAutoroutePipeline(
   const joinedNets = new Set<string>();
   let joinFailures: PathRouterNetResult[] = [];
 
-  /** Path-router pass over `nets`; returns the nets it left incomplete. */
+  /** Why the path router cannot be used (null when it can): Freerouting then covers for it. */
+  const joinWhy = join ? join.unavailable() : 'no path router is configured';
+  const canJoin = joinWhy === null;
+
+  /** Path-router pass over `nets`. */
   const joinNets = async (nets: string[], what: string, width?: (n: string) => number | undefined): Promise<void> => {
-    if (nets.length === 0) return;
-    const why = join ? join.unavailable() : 'no path router is configured';
-    if (!join || why) {
-      notes.push(`${what}: ${nets.join(', ')} left as they are (${why})`);
-      return;
-    }
+    if (nets.length === 0 || !join || joinWhy) return;
     stage(`${what}: ${nets.length} net(s)`);
     // One call per distinct width override (usually one call).
     const groups = new Map<number | undefined, string[]>();
@@ -285,35 +286,27 @@ async function runAutoroutePipeline(
     }
   };
 
-  // 2. Locked nets: only the missing connections, at class width.
-  const lockedNets = targets.filter((n) => fixedNets.has(n));
-  await joinNets(splitNets(board, lockedNets).map((r) => r.net), 'Joining nets with locked copper');
-
-  // 3. Freerouting for the free nets that are actually split (a net its pour
-  // already joins needs no tracks). Everything else on the board, locked nets
-  // included, goes into the DSN as protected wiring.
-  const freeNets = targets.filter((n) => !fixedNets.has(n));
-  const freeSplit = new Set(splitNets(board, freeNets).map((r) => r.net));
-  const pourJoined = freeNets.filter((n) => !freeSplit.has(n));
-  const toRoute = freeNets.filter((n) => freeSplit.has(n));
-  let retriedThin: string[] = [];
-  if (toRoute.length > 0) {
-    stage(`Freerouting: ${toRoute.length} net(s)`);
+  /**
+   * One Freerouting run over `nets`. With `keep`, the copper those nets
+   * already carry goes in as protected wiring to connect to; without it they
+   * must be bare. Returns the ids of the copper it added.
+   */
+  const freeroute = async (nets: string[], keep: boolean, which: RouteStage, from: Board = board): Promise<Set<string>> => {
     const wholeBoard =
-      board.tracks.length === 0 && board.vias.length === 0 && toRoute.length === board.nets.filter((n) => n.pins.length >= 2).length;
-    const dsn = exportDSN(board, wholeBoard ? {} : { nets: toRoute, ...(opts.keepExisting ? { keep: true } : {}) });
-    const ses = await route.run(dsn, runOpts(opts, 'route'));
+      !keep && from.tracks.length === 0 && from.vias.length === 0 && nets.length === from.nets.filter((n) => n.pins.length >= 2).length;
+    const dsn = exportDSN(from, wholeBoard ? {} : { nets, ...(keep ? { keep: true } : {}) });
+    const ses = await route.run(dsn, runOpts(opts, which));
     notEdited();
     let { tracks, vias } = importSES(ses, board);
     if (!wholeBoard) {
-      // Other nets' copper went into the DSN only as `(type protect)`
-      // obstacles -- freerouting can echo that wiring straight back in the
-      // SES, which would import as duplicate copper on nets we never routed.
-      const wanted = new Set(toRoute);
+      // The DSN declares every net and carries other nets' copper as
+      // `(type protect)` wiring -- freerouting can echo that straight back in
+      // the SES, which would import as duplicate copper on nets we never routed.
+      const wanted = new Set(nets);
       tracks = tracks.filter((t) => wanted.has(t.net));
       vias = vias.filter((v) => wanted.has(v.net));
     }
-    if (opts.keepExisting) {
+    if (keep) {
       // The SES echoes the kept wiring back; drop anything we already have.
       // Exact match at 1 µm (the DSN's unit), so a kept arc (tessellated for
       // the DSN) comes back as line tracks and is not recognised.
@@ -327,6 +320,28 @@ async function runAutoroutePipeline(
     const created = new Set(apply({ op: 'addTracks', tracks, vias }));
     tracksAdded += tracks.length;
     viasAdded += vias.length;
+    return created;
+  };
+
+  // 2. Nets with copper that must stay: only the missing connections, at
+  // class width, by the path router. Without a path router they go to
+  // Freerouting in step 3 instead, their copper as protected wiring.
+  const lockedNets = targets.filter((n) => fixedNets.has(n));
+  const lockedSplit = splitNets(board, lockedNets).map((r) => r.net);
+  if (canJoin) await joinNets(lockedSplit, 'Joining nets with locked copper');
+
+  // 3. Freerouting for the free nets that are actually split (a net its pour
+  // already joins needs no tracks). Everything else on the board, locked nets
+  // included, goes into the DSN as protected wiring.
+  const freeNets = targets.filter((n) => !fixedNets.has(n));
+  const freeSplit = new Set(splitNets(board, freeNets).map((r) => r.net));
+  const pourJoined = freeNets.filter((n) => !freeSplit.has(n));
+  const viaFreerouting = new Set(canJoin ? [] : lockedSplit);
+  const toRoute = targets.filter((n) => freeSplit.has(n) || viaFreerouting.has(n));
+  let retriedThin: string[] = [];
+  if (toRoute.length > 0) {
+    stage(`Freerouting: ${toRoute.length} net(s)`);
+    const created = await freeroute(toRoute, !!opts.keepExisting || viaFreerouting.size > 0, 'route');
     if (opts.keepExisting && opts.finish === false) {
       // Roll back partial routes of small nets that stayed split, so they do
       // not become dangling protected obstacles on the next run. (With the
@@ -345,39 +360,27 @@ async function runAutoroutePipeline(
     // the nets of THIS call that Freerouting left split, with their classes
     // temporarily thinned to an escape width in the exported DSN; the widen
     // pass below fattens the runs back to class width wherever they clear.
-    const thinNets = opts.keepExisting ? [] : splitNets(board, toRoute).map((r) => r.net);
+    // Nets with copper that must stay are not ripped up for it.
+    const thinNets = opts.keepExisting ? [] : splitNets(board, toRoute).map((r) => r.net).filter((n) => !fixedNets.has(n));
     if (thinNets.length > 0) {
       const rules = RULESETS[board.rules];
-      const shadow: Board = structuredClone(board);
-      const classesToThin = new Set(shadow.nets.filter((n) => thinNets.includes(n.name)).map((n) => n.class));
-      let changed = false;
-      for (const nc of shadow.netClasses) {
-        if (!classesToThin.has(nc.name)) continue;
-        const escapeWidth = Math.max(rules.minTrackWidth, Math.min(0.25, nc.trackWidth));
-        const escapeVia = Math.max(rules.minViaDiameter, Math.min(0.6, nc.viaDiameter));
-        if (escapeWidth < nc.trackWidth - 1e-6 || escapeVia < nc.viaDiameter - 1e-6) changed = true;
-        nc.trackWidth = escapeWidth;
-        nc.viaDiameter = escapeVia;
-        nc.viaDrill = Math.max(rules.minDrill, Math.min(nc.viaDrill, escapeVia / 2));
-      }
+      const classesToThin = new Set(board.nets.filter((n) => thinNets.includes(n.name)).map((n) => n.class));
+      const thinned = board.netClasses.map((nc) => {
+        if (!classesToThin.has(nc.name)) return nc;
+        const trackWidth = Math.max(rules.minTrackWidth, Math.min(0.25, nc.trackWidth));
+        const viaDiameter = Math.max(rules.minViaDiameter, Math.min(0.6, nc.viaDiameter));
+        return { ...nc, trackWidth, viaDiameter, viaDrill: Math.max(rules.minDrill, Math.min(nc.viaDrill, viaDiameter / 2)) };
+      });
+      const changed = thinned.some((nc, i) => nc.trackWidth < board.netClasses[i]!.trackWidth - 1e-6 || nc.viaDiameter < board.netClasses[i]!.viaDiameter - 1e-6);
       if (changed) {
         stage(`Freerouting retry at escape width: ${thinNets.length} net(s)`);
         const gone = board.tracks.filter((t) => thinNets.includes(t.net)).length;
         const goneVias = board.vias.filter((v) => thinNets.includes(v.net)).length;
         for (const n of thinNets) apply({ op: 'unroute', net: n });
-        // The shadow's copper must mirror the just-unrouted board.
-        shadow.tracks = shadow.tracks.filter((t) => !thinNets.includes(t.net));
-        shadow.vias = shadow.vias.filter((v) => !thinNets.includes(v.net));
-        const dsn2 = exportDSN(shadow, { nets: thinNets });
-        const ses2 = await route.run(dsn2, runOpts(opts, 'retry'));
-        notEdited();
-        const imported = importSES(ses2, board);
-        const thinWanted = new Set(thinNets);
-        imported.tracks = imported.tracks.filter((t) => thinWanted.has(t.net));
-        imported.vias = imported.vias.filter((v) => thinWanted.has(v.net));
-        apply({ op: 'addTracks', tracks: imported.tracks, vias: imported.vias });
-        tracksAdded += imported.tracks.length - gone;
-        viasAdded += imported.vias.length - goneVias;
+        tracksAdded -= gone;
+        viasAdded -= goneVias;
+        // The just-unrouted board, with the thinned classes, is what gets exported.
+        await freeroute(thinNets, false, 'retry', { ...board, netClasses: thinned });
         retriedThin = thinNets;
       }
     }
@@ -385,7 +388,7 @@ async function runAutoroutePipeline(
 
   // 5. Whatever is still split: the path router joins the gaps, first at class
   // width, then at escape width.
-  if (opts.finish !== false) {
+  if (opts.finish !== false && canJoin) {
     // New copper cuts the pours it crosses, which can strand a pad its pour
     // joined a moment ago: go round again while the set of split nets changes.
     let left: string[] = [];
@@ -396,7 +399,7 @@ async function runAutoroutePipeline(
       await joinNets(left, 'Joining what the autorouter left split');
     }
     const still = splitNets(board, left).map((r) => r.net);
-    if (still.length > 0 && join && !join.unavailable()) {
+    if (still.length > 0) {
       const rules = RULESETS[board.rules];
       const classWidth = (n: string): number => {
         const cls = board.nets.find((x) => x.name === n)?.class;
@@ -405,6 +408,22 @@ async function runAutoroutePipeline(
       const thin = still.filter((n) => classWidth(n) > 0.25 + 1e-6);
       await joinNets(thin, 'Joining at escape width', () => Math.max(rules.minTrackWidth, 0.25));
     }
+  } else if (opts.finish !== false) {
+    // No path router. The nets Freerouting has not been given yet can still
+    // be split: a net its pour joined before the other nets' tracks cut that
+    // pour. Give those to Freerouting, existing copper kept.
+    const given = new Set(toRoute);
+    const late = splitNets(board, targets).map((r) => r.net).filter((n) => !given.has(n));
+    if (late.length > 0) {
+      stage(`Freerouting: ${late.length} net(s) the new tracks cut off from their pour`);
+      await freeroute(late, true, 'retry');
+    }
+  }
+  if (!canJoin) {
+    const left = splitNets(board, targets).map((r) => r.net);
+    if (viaFreerouting.size > 0)
+      notes.push(`${[...viaFreerouting].join(', ')}: locked copper kept, missing connections routed by Freerouting (${joinWhy})`);
+    if (left.length > 0) notes.push(`${left.join(', ')} left split (${joinWhy})`);
   }
 
   // 6. Widen pass: fatten every under-class-width track of the target nets

@@ -97,6 +97,7 @@ export class Doc extends EventEmitter {
     this.pushUndo(this._board);
     this.redoStack = [];
     this._board = board;
+    this.version++;
     this.markDirty();
     this.emit('change', this._board);
     this.scheduleSave();
@@ -153,42 +154,6 @@ export class Doc extends EventEmitter {
     if (persist) this.markDirty();
     this.emit('change', this._board);
     if (persist) this.scheduleSave();
-  }
-
-  /**
-   * Snapshot the undo stack depth so a multi-`apply()` pipeline (e.g.
-   * autoroute) can later collapse everything it did into one undo step
-   * (`collapseUndo`) or unwind it entirely on failure (`restoreUndo`).
-   */
-  undoMark(): number {
-    return this.undoStack.length;
-  }
-
-  /**
-   * Merge every undo entry pushed since `mark` into a single one, so a whole
-   * multi-op pipeline undoes in one `undo()` call instead of one call per
-   * internal op. No-op if nothing was applied since `mark`.
-   */
-  collapseUndo(mark: number): void {
-    if (this.undoStack.length > mark + 1) this.undoStack.length = mark + 1;
-  }
-
-  /**
-   * Roll the board back to exactly how it was at `mark`, discarding every op
-   * applied since (and the undo entries they pushed) as if the pipeline never
-   * ran. Used to abort a multi-op pipeline that fails partway through. No-op
-   * if nothing was applied since `mark`.
-   */
-  restoreUndo(mark: number): void {
-    if (this.undoStack.length <= mark) return;
-    const target = this.undoStack[mark]!;
-    this.undoStack.length = mark;
-    this.redoStack = [];
-    this._board = target;
-    this.version++;
-    this.markDirty();
-    this.emit('change', this._board);
-    this.scheduleSave();
   }
 
   private markDirty(): void {

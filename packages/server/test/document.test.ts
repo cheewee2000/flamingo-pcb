@@ -221,6 +221,18 @@ describe('Doc', () => {
       expect(saved.name).toBe('B');
     });
 
+    it('a commit landing while a save is writing is not dropped by a later close()', async () => {
+      const doc = new Doc(newBoard('start', 2), filePath, DEBOUNCE_MS);
+      doc.apply(meta('A'));
+      const savePromise = doc.save();
+      await Promise.resolve();
+      doc.commit({ ...doc.board, name: 'B' }); // what a finished autoroute does
+      await savePromise;
+      await doc.close();
+      const saved = parseBoard(readFileSync(filePath, 'utf8'));
+      expect(saved.name).toBe('B');
+    });
+
     it('lastSaveError records a failed save and clears on the next successful one', async () => {
       const badPath = join(dir, 'missing-subdir', 'board.flamingo');
       const doc = new Doc(newBoard('start', 2), badPath, DEBOUNCE_MS);

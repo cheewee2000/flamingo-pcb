@@ -37,7 +37,10 @@ running DRC, and exporting a
   orphaned pour islands. Copper you draw is **locked**: the autorouter keeps it
   and routes only what its net still lacks. A native path router
   (`complete_nets`, Rust) joins loose pads to their net in seconds, the same
-  way every time.
+  way every time; where its binary is not built, `autoroute` hands those nets
+  to Freerouting instead, locked copper still kept. Freerouting runs on one
+  thread by default (2.6.0 routes single-threaded anyway; with an older
+  cached jar, raise `FLAMINGO_ROUTE_THREADS`).
 - **Copper features** — zone pours with filled-copper connectivity, keepouts,
   mounting holes/slots (round holes can be countersunk for flat-head screws),
   and per-net-class track width / clearance / via rules.

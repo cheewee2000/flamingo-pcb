@@ -137,6 +137,44 @@ describe('problem 1: a net joined only through its pour is routed', () => {
   });
 });
 
+describe('no path router: a net whose pour the new tracks cut', () => {
+  // GND is joined by its F.Cu pour alone. The stand-in's SIG wire runs right
+  // across the board and cuts that pour in two.
+  function board(): Board {
+    return run(
+      newBoard('cut', 2),
+      { op: 'setOutline', outline: rect(30, 20) },
+      place('R1', 6, 10),
+      place('R2', 24, 10),
+      { op: 'connectPins', net: 'GND', pins: ['R1.1', 'R2.1'] },
+      { op: 'connectPins', net: 'SIG', pins: ['R1.2', 'R2.2'] },
+      zone('F.Cu', 30, 20),
+    );
+  }
+  const SES =
+    '(session route.ses (routes (resolution um 1) (network_out ' +
+    '(net SIG (wire (path F.Cu 250 15000 0 15000 20000) (type route))) ' +
+    '(net GND (wire (path F.Cu 250 5000 10000 23000 10000) (type route))))))';
+
+  it('goes to Freerouting once it is split', async () => {
+    const doc = new Doc(board());
+    const fr = { calls: 0, run: async () => (fr.calls++, SES) };
+    const res = await runAutoroute(doc, fr, { stitch: false });
+    expect(res.pourJoined).toEqual(['GND']); // not asked for at first: its pour joined it
+    expect(fr.calls).toBe(2); // SIG first; then GND, which SIG's wire split
+    expect(doc.board.tracks.filter((t) => t.net === 'GND')).toHaveLength(1);
+    expect(res.remaining.map((r) => r.net)).toEqual(['SIG']); // the stand-in's SIG wire joins nothing
+  });
+
+  it('is left split, and reported, with finish: false', async () => {
+    const doc = new Doc(board());
+    const fr = { calls: 0, run: async () => (fr.calls++, SES) };
+    const res = await runAutoroute(doc, fr, { stitch: false, finish: false });
+    expect(fr.calls).toBe(1);
+    expect(res.remaining.map((r) => r.net).sort()).toEqual(['GND', 'SIG']);
+  });
+});
+
 describe('problem 2: a drawn rail with one loose pad keeps its copper', () => {
   // PWR (class power, 1.5 mm): a drawn 1.5 mm rail R1.1 -> R2.1 and a loose
   // feedback resistor pad R3.1.
@@ -199,13 +237,56 @@ describe('problem 2: a drawn rail with one loose pad keeps its copper', () => {
     expect(doc.board.tracks.filter((t) => t.net === 'PWR' && t.width === 1.5 && t.locked)).toHaveLength(3);
   });
 
-  it('without a path router the net is left as drawn and the reply says why', async () => {
+  it('without a path router Freerouting gets the net, with the rail as protected wiring', async () => {
+    for (const join of [undefined, { unavailable: () => 'not built', run: async () => { throw new Error('must not run'); } } satisfies PathRouter]) {
+      const doc = new Doc(board());
+      const before = doc.board;
+      const fr = recordingRunner();
+      const res = await runAutoroute(doc, fr, { nets: ['PWR'] }, join);
+      expect(fr.dsns).toHaveLength(1); // asked once; no escape-width retry, which would need a rip-up
+      expect(fr.dsns[0]).toMatch(/\(wire \(path F\.Cu 1500 .*\(net "?PWR"?\) \(type protect\)/);
+      expect(doc.board.tracks).toEqual(before.tracks); // the stand-in routed nothing; the rail is untouched
+      expect(res.remaining).toEqual([{ net: 'PWR', unconnected: 1 }]);
+      expect(res.notes).toHaveLength(2); // who routed it and why, and what is left
+      expect(res.notes.join(' ')).toContain(join ? 'not built' : 'no path router is configured');
+    }
+  });
+
+  it('without a path router the missing connection Freerouting lays is kept next to the rail', async () => {
     const doc = new Doc(board());
-    const before = doc.board;
-    const res = await runAutoroute(doc, recordingRunner(), { nets: ['PWR'] });
-    expect(doc.board.tracks).toEqual(before.tracks);
-    expect(res.remaining).toEqual([{ net: 'PWR', unconnected: 1 }]);
-    expect(res.notes.join(' ')).toContain('PWR');
+    const rail = doc.board.tracks.map((t) => t.id);
+    const a = padAnchor(doc.board, 'R3.1');
+    const um = (n: number) => Math.round(n * 1000);
+    // Echoes nothing of the rail; joins R3.1 straight down onto it.
+    const fr: RouteRunner = {
+      run: async () => `(session route.ses (routes (resolution um 1) (network_out (net PWR (wire (path F.Cu 1500 ${um(a.x)} ${um(a.y)} ${um(a.x)} 6000) (type route))))))`,
+    };
+    const res = await runAutoroute(doc, fr, { nets: ['PWR'] });
+    expect(res.remaining).toEqual([]);
+    expect(doc.board.tracks.filter((t) => rail.includes(t.id) && t.locked)).toHaveLength(3);
+    expect(doc.board.tracks).toHaveLength(4);
+    expect(res.lockedNets).toEqual(['PWR']);
+  });
+
+  it('without a path router one hand-drawn stub does not stop a whole-board route', async () => {
+    const b = run(
+      newBoard('stub', 2),
+      { op: 'setOutline', outline: rect(30, 20) },
+      place('R1', 6, 10),
+      place('R2', 24, 10),
+      { op: 'connectPins', net: 'NET1', pins: ['R1.2', 'R2.1'] },
+      { op: 'addTrack', track: { layer: 'F.Cu', width: 0.25, net: 'NET1', seg: line(7, 10, 10, 10) } },
+    );
+    const doc = new Doc(b);
+    const stub = doc.board.tracks[0]!;
+    const fr: RouteRunner & { calls: number } = {
+      calls: 0,
+      run: async () => (fr.calls++, '(session route.ses (routes (resolution um 1) (network_out (net NET1 (wire (path F.Cu 250 10000 10000 23000 10000) (type route))))))'),
+    };
+    const res = await runAutoroute(doc, fr, {});
+    expect(fr.calls).toBe(1);
+    expect(res.remaining).toEqual([]);
+    expect(doc.board.tracks.find((t) => t.id === stub.id)).toEqual(stub);
   });
 
   it('rerouting the net again replaces only the router-laid join', async () => {

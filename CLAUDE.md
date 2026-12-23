@@ -207,7 +207,16 @@ always confirm stock + pads with `parts_get` before placing.
 - **Repeatable builds.** Item ids are derived from the item's content, so the
   same ops give the same file. Freerouting (2.6.0) gives the same routes for
   the same DSN; its run time varies with CPU load, its result does not. It
-  runs on one thread by default (`threads` per call, `FLAMINGO_ROUTE_THREADS`).
+  runs on one thread by default (`threads` per call, `FLAMINGO_ROUTE_THREADS`):
+  2.6.0 routes single-threaded whatever it is given, but an older cached
+  `~/.flamingo/freerouting.jar` that does use its thread pool will run slower
+  than before unless that is raised.
+- **Without the path router binary** (a checkout with no cargo, the packaged
+  desktop app) `autoroute` still routes everything through Freerouting: a
+  net with locked copper goes to it with that copper as protected wiring, and
+  so does a net the new tracks cut off from its pour. Only `complete_nets`
+  and the finishing of Freerouting's own leftovers need the binary; the reply
+  says so when it is missing.
 
 ## Freerouting requirements
 
