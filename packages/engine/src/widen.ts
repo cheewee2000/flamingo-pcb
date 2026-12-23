@@ -27,6 +27,7 @@ import {
   segSegDistance,
 } from './geometry.js';
 import { RULESETS } from './drc/rules.js';
+import { idSource } from './ids.js';
 import { buildCopperItems } from './drc/drc.js';
 
 /** Don't bisect spans shorter than this — a sub-mm neck is already as local as it needs to be. */
@@ -137,10 +138,12 @@ export function widenTracks(board: Board, nets?: string[]): WidenResult {
   }
 
   const result: WidenResult = { tracksWidened: 0, splits: 0, createdIds: [] };
+  const newId = idSource(board);
 
   // Snapshot: board.tracks mutates as pieces are swapped in.
   for (const t of [...board.tracks]) {
     if (netFilter && !netFilter.has(t.net)) continue;
+    if (t.locked) continue; // drawn at that width on purpose
     if (t.seg.type !== 'line') continue;
     const target = classByNet.get(t.net)?.trackWidth ?? t.width;
     if (target <= t.width + 1e-6) continue;
@@ -164,7 +167,7 @@ export function widenTracks(board: Board, nets?: string[]): WidenResult {
     if (merged.length === 1 && merged[0].width === t.width) continue; // nothing gained
 
     const pieces: Track[] = merged.map((s) => ({
-      id: globalThis.crypto.randomUUID(),
+      id: newId('track', { layer: t.layer, width: s.width, net: t.net, a: s.a, b: s.b }),
       layer: t.layer,
       width: s.width,
       net: t.net,

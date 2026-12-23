@@ -23,7 +23,7 @@ export function createRipupTool(): Tool {
       const hit = hitTrackOrVia(state.board, ev.worldRaw, state.view.scale, state.layerVisibility);
       if (!hit) return;
       if (ev.alt) {
-        ctx.sendOp({ op: 'unroute', net: hit.net });
+        ctx.sendOp({ op: 'unroute', net: hit.net, includeLocked: true });
       } else {
         ctx.sendOp({ op: 'removeItem', id: hit.id });
       }

@@ -13,16 +13,41 @@
  * Zones: a same-net zone WITH a computed fill acts as glue — every node whose
  * anchor point lies inside the same fill island (outer minus its holes) on the
  * zone's layer is unioned through it, matching the physical copper.
- * Unfilled zones contribute nothing, so consumers of the live (never-filled)
- * board — ratsnest, autoroute — are unaffected; only filled-board consumers
- * (the DRC unconnected-net check inside export/api-drc, screenshots) get the
- * pour credit.
+ * `connectedGroups` / `netIslands` are pure over the board they are given: an
+ * unfilled zone contributes nothing there. The board-level questions --
+ * `ratsnest` and `isFullyRouted` -- fill the pours first (`withPourFills`),
+ * so the live, never-filled document gets the same answer as the DRC
+ * unconnected-net check on the filled board: a net joined only through its
+ * pour is routed.
  */
 
 import type { Board, Net, Point, Track, LayerId } from './types.js';
 import { padWorld, padOutline, dist, bboxOf, groupFillRings, pointInGroup, pointInPolygon, pointSegDistance, polyGroupOverlapArea } from './geometry.js';
 import { copperLayersOf, padCopperLayers } from './layers.js';
 import { RULESETS } from './drc/rules.js';
+import { fillAllZones } from './zonefill.js';
+
+/**
+ * `b` with every pour filled, for connectivity questions. A board whose net
+ * zones all carry a fill already is returned as is; otherwise the zones are
+ * filled on a copy. Filling a large board takes seconds, so the result is
+ * remembered per board object (ops never mutate a board in place).
+ */
+const pourFillCache = new WeakMap<Board, Board>();
+export function withPourFills(b: Board): Board {
+  if (!b.zones.some((z) => z.net && !z.fill)) return b;
+  let filled = pourFillCache.get(b);
+  if (!filled) {
+    filled = fillAllZones(b);
+    pourFillCache.set(b, filled);
+  }
+  return filled;
+}
+
+export interface ConnectivityOptions {
+  /** Count filled pours as connections (default true). False: only what the board's zones already carry. */
+  pours?: boolean;
+}
 
 const EPSILON_MM = 0.01;
 
@@ -351,8 +376,9 @@ function closestPair(
  * any two pins' anchors across the two groups). RatLine endpoints are the
  * actual closest pin anchors of that edge (Prim's algorithm).
  */
-export function ratsnest(b: Board): RatLine[] {
+export function ratsnest(b: Board, opts: ConnectivityOptions = {}): RatLine[] {
   const lines: RatLine[] = [];
+  if (opts.pours !== false) b = withPourFills(b);
 
   for (const net of b.nets) {
     const groups = connectedGroups(b, net);
@@ -398,8 +424,9 @@ export function ratsnest(b: Board): RatLine[] {
 }
 
 /** Nets with >1 connected group, reporting groups.length - 1 as `unconnected`. */
-export function isFullyRouted(b: Board): { net: string; unconnected: number }[] {
+export function isFullyRouted(b: Board, opts: ConnectivityOptions = {}): { net: string; unconnected: number }[] {
   const result: { net: string; unconnected: number }[] = [];
+  if (opts.pours !== false) b = withPourFills(b);
   for (const net of b.nets) {
     const groups = connectedGroups(b, net);
     if (groups.length > 1) {

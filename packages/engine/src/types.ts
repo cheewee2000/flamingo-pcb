@@ -168,6 +168,13 @@ export interface Track {
   width: number;
   net: string;
   seg: PathSeg;
+  /**
+   * Drawn on purpose: the autoroute pipeline never rips this track up, never
+   * widens it, and hands it to Freerouting as fixed copper. Set by default on
+   * anything added one at a time (the addTrack op / add_track tool), not on
+   * router output. Absent on older boards and on routed copper (= unlocked).
+   */
+  locked?: boolean;
 }
 
 export interface Via {
@@ -176,6 +183,8 @@ export interface Via {
   drill: number;
   diameter: number;
   net: string;
+  /** Drawn on purpose; see Track.locked. Absent = unlocked. */
+  locked?: boolean;
 }
 
 export interface Zone {

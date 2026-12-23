@@ -75,7 +75,7 @@ export function rubberBandReshape(
     const to = onlyStartMoved ? newStart : newEnd;
     removeIds.push(t.id);
     for (const seg of route45(from, to)) {
-      added.push({ layer: t.layer, width: t.width, net: t.net, seg });
+      added.push({ layer: t.layer, width: t.width, net: t.net, seg, ...(t.locked ? { locked: true } : {}) });
     }
   }
   return { removeIds, add: added };
@@ -108,6 +108,6 @@ export function dragSegmentReshape(
   }
   const res = rubberBandReshape(b, moves);
   res.removeIds.push(t.id);
-  res.add.push({ layer: t.layer, width: t.width, net: t.net, seg: line(aNew, bNew) });
+  res.add.push({ layer: t.layer, width: t.width, net: t.net, seg: line(aNew, bNew), ...(t.locked ? { locked: true } : {}) });
   return res;
 }

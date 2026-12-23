@@ -116,6 +116,7 @@ export function createTrackTool(): Tool {
           width: trackWidth,
           net,
           seg: { type: 'line', start: points[i], end: points[i + 1] },
+          locked: true, // drawn by hand: autoroute keeps it
         });
       }
       const vias: Omit<Via, 'id'>[] = [...viaAt].map((idx) => ({
@@ -123,6 +124,7 @@ export function createTrackTool(): Tool {
         net: net as string,
         drill: viaDrill,
         diameter: viaDiameter,
+        locked: true,
       }));
       ctx.sendOp({ op: 'addTracks', tracks, vias });
     }

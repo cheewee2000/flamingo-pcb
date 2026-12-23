@@ -1,0 +1,11 @@
+{
+  "name": "@flamingo/router",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Native path router (Rust CLI: JSON on stdin, JSON on stdout). See README.md.",
+  "scripts": {
+    "build": "node scripts/cargo.mjs build --release",
+    "test": "node scripts/cargo.mjs test --release"
+  }
+}

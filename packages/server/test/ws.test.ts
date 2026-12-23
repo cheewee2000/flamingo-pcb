@@ -187,7 +187,21 @@ describe('WebSocket API', () => {
         return '(session route.ses (routes (resolution um 1)))';
       },
     };
-    const rdoc = new Doc(newBoard('routetest', 2));
+    // One split net, so there is something for the router to be asked to do.
+    const rb = newBoard('routetest', 2);
+    const fp = {
+      name: 'fp',
+      lcsc: 'C0',
+      pads: [{ number: '1', shape: 'rect' as const, at: { x: 0, y: 0 }, rotation: 0, size: { w: 1, h: 1 }, layer: 'top' as const }],
+      silk: [],
+      courtyard: [],
+    };
+    rb.components = [
+      { refdes: 'R1', lcsc: 'C0', footprint: fp, at: { x: 5, y: 10 }, rotation: 0, side: 'top', fields: {} },
+      { refdes: 'R2', lcsc: 'C0', footprint: fp, at: { x: 15, y: 10 }, rotation: 0, side: 'top', fields: {} },
+    ];
+    rb.nets = [{ name: 'NET1', class: 'default', pins: ['R1.1', 'R2.1'] }];
+    const rdoc = new Doc(rb);
     const rserver = await startServer(rdoc, 0, { routeRunner: runner });
     try {
       const ws = new WebSocket(`ws://localhost:${rserver.port}/ws`);

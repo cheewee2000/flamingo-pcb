@@ -56,7 +56,8 @@ describe('runAutoroute', () => {
     let b = twoResistorBoard();
     b = apply(b, {
       op: 'addTrack',
-      track: { layer: 'F.Cu', width: 0.25, net: 'N1', seg: { type: 'line', start: { x: 0.75, y: 0 }, end: { x: 4.25, y: 0 } } },
+      // unlocked, so the run rips it up and has something to route
+      track: { layer: 'F.Cu', width: 0.25, net: 'N1', locked: false, seg: { type: 'line', start: { x: 0.75, y: 0 }, end: { x: 4.25, y: 0 } } },
     });
     const doc = new Doc(b); // no doc.apply() yet -- undo stack starts empty
     const failing: RouteRunner = { run: async () => { throw new Error('no Java found'); } };

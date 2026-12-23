@@ -16,7 +16,7 @@ running DRC, and exporting a
 
 ## Features
 
-- **Prompt-first workflow over MCP** — 47 tools cover the whole flow: parts →
+- **Prompt-first workflow over MCP** — 49 tools cover the whole flow: parts →
   placement → nets → routing → DRC → fab export. No schematic step.
 - **Schematic for documentation** — nothing is drawn by hand: `export_schematic`
   (or Export → Schematic) lays out a readable schematic from the board netlist,
@@ -34,7 +34,13 @@ running DRC, and exporting a
 - **Autorouting** — Freerouting integration with per-net routing, automatic
   thin-escape retry for fat nets that can't exit fine-pitch pads, a widen pass
   that necks down only at obstructions, and automatic GND stitching vias for
-  orphaned pour islands.
+  orphaned pour islands. Copper you draw is **locked**: the autorouter keeps it
+  and routes only what its net still lacks. A native path router
+  (`complete_nets`, Rust) joins loose pads to their net in seconds, the same
+  way every time; where its binary is not built, `autoroute` hands those nets
+  to Freerouting instead, locked copper still kept. Freerouting runs on one
+  thread by default (2.6.0 routes single-threaded anyway; with an older
+  cached jar, raise `FLAMINGO_ROUTE_THREADS`).
 - **Copper features** — zone pours with filled-copper connectivity, keepouts,
   mounting holes/slots (round holes can be countersunk for flat-head screws),
   and per-net-class track width / clearance / via rules.
@@ -108,7 +114,8 @@ prompt → parts → place → connect → route → drc → export
 4. **features** — `add_zone` (copper pours), `add_mounting_hole` (round, slot,
    or countersunk), `add_silk_text`, `add_keepout`.
 5. **route** — `autoroute` runs Freerouting for bulk routing; `add_track` /
-   `add_via` place surgical fixes by hand; `get_ratsnest` / `unroute` help
+   `add_via` place copper by hand (locked: the autorouter keeps it);
+   `complete_nets` joins what is still loose; `get_ratsnest` / `unroute` help
    iterate.
 6. **drc** — `run_drc` reports violations against the JLCPCB ruleset for the
    board's layer count, and checks live JLCPCB assembly stock for every placed
@@ -125,7 +132,7 @@ doing.
 
 ## MCP tools
 
-47 tools are served at `http://localhost:4242/mcp`:
+49 tools are served at `http://localhost:4242/mcp`:
 
 | Group | Tools |
 | --- | --- |
@@ -134,7 +141,7 @@ doing.
 | **Placement** | `place_component`, `move_component`, `remove_component`, `set_component_label`, `set_component_silk`, `set_component_model`, `set_cpl_rotation`, `set_pad_paste` |
 | **Connectivity** | `connect_pins`, `disconnect_pins`, `create_net_class`, `assign_net_class` |
 | **Board features** | `set_board_outline`, `set_board_thickness`, `set_board_mask`, `add_zone`, `add_keepout`, `add_mounting_hole`, `add_silk_text`, `add_silk_line`, `add_silk_graphic`, `edit_silk_group`, `group_silk`, `ungroup_silk`, `remove_item` |
-| **Routing / analysis** | `add_track`, `add_via`, `get_ratsnest`, `autoroute`, `unroute`, `widen_tracks`, `run_drc` |
+| **Routing / analysis** | `add_track`, `add_via`, `set_locked`, `get_ratsnest`, `autoroute`, `complete_nets`, `unroute`, `widen_tracks`, `run_drc` |
 | **History** | `undo`, `redo` |
 | **Output** | `export_fab`, `export_step`, `export_schematic`, `screenshot` |
 
@@ -148,6 +155,7 @@ packages/
   engine/   pure library: data model, geometry, netlist/ratsnest, zone fill, DRC, ops
   parts/    LCSC search + EasyEDA footprint fetch/parse/cache
   fab/      Gerber X2 + Excellon writers, BOM/CPL writers, DSN export / SES import
+  router/   Rust CLI (flamingo-router): the native path router behind complete_nets
   server/   Node: document host, op-log + undo/redo, HTTP + WebSocket, MCP endpoint, CLI, autoroute runner
   ui/       browser PCB view (Canvas 2D) with mouse editing tools
 ```
