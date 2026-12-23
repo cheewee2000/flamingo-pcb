@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { newBoard, fillAllZones } from '../src/index.js';
+import { newBoard, fillAllZones, runDRC } from '../src/index.js';
 import type { Board, Footprint, ComponentInst, Pad, Track, Via } from '../src/index.js';
 import {
   padAnchor,
@@ -297,6 +297,23 @@ describe('zone-aware connectivity (filled pours count as copper)', () => {
     });
     return b;
   }
+
+  it('ratsnest and isFullyRouted count the pour on the live, unfilled board, like DRC does', () => {
+    const b = pourBoard();
+    expect(b.zones.every((z) => !z.fill)).toBe(true);
+    expect(ratsnest(b)).toEqual([]);
+    expect(isFullyRouted(b)).toEqual([]);
+    // the same question DRC's unconnected check asks of the filled board
+    expect(runDRC(fillAllZones(b)).filter((v) => v.rule === 'unconnected-net')).toEqual([]);
+    // and the board handed in is not changed
+    expect(b.zones.every((z) => !z.fill)).toBe(true);
+  });
+
+  it('pours: false gives the copper-only answer', () => {
+    const b = pourBoard();
+    expect(isFullyRouted(b, { pours: false })).toEqual([{ net: 'GND', unconnected: 1 }]);
+    expect(ratsnest(b, { pours: false })).toHaveLength(1);
+  });
 
   it('unfilled zones contribute nothing (pads stay separate islands)', () => {
     const b = pourBoard();

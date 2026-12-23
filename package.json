@@ -8,6 +8,7 @@
     "packages/engine",
     "packages/parts",
     "packages/fab",
+    "packages/router",
     "packages/server",
     "packages/ui",
     "packages/desktop"

@@ -87,6 +87,21 @@ export class Doc extends EventEmitter {
     return result;
   }
 
+  /**
+   * Replace the board with one computed elsewhere (a long pipeline that worked
+   * on its own copy), as ONE undo step: same bookkeeping as a successful
+   * `apply`. The caller is responsible for `board` deriving from the current
+   * one (runAutoroute refuses to commit when the document moved on meanwhile).
+   */
+  commit(board: Board): void {
+    this.pushUndo(this._board);
+    this.redoStack = [];
+    this._board = board;
+    this.markDirty();
+    this.emit('change', this._board);
+    this.scheduleSave();
+  }
+
   undo(): Board | null {
     const prev = this.undoStack.pop();
     if (prev === undefined) return null;

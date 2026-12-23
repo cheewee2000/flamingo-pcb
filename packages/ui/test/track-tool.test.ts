@@ -82,10 +82,10 @@ describe('track tool', () => {
       {
         op: 'addTracks',
         tracks: [
-          { layer: 'F.Cu', width: 0.3, net: 'NET1', seg: { type: 'line', start: { x: 0, y: 0 }, end: { x: 3, y: 0 } } },
-          { layer: 'B.Cu', width: 0.3, net: 'NET1', seg: { type: 'line', start: { x: 3, y: 0 }, end: { x: 5, y: 0 } } },
+          { layer: 'F.Cu', width: 0.3, net: 'NET1', seg: { type: 'line', start: { x: 0, y: 0 }, end: { x: 3, y: 0 } }, locked: true },
+          { layer: 'B.Cu', width: 0.3, net: 'NET1', seg: { type: 'line', start: { x: 3, y: 0 }, end: { x: 5, y: 0 } }, locked: true },
         ],
-        vias: [{ at: { x: 3, y: 0 }, net: 'NET1', drill: 0.3, diameter: 0.6 }],
+        vias: [{ at: { x: 3, y: 0 }, net: 'NET1', drill: 0.3, diameter: 0.6, locked: true }],
       },
     ]);
   });
@@ -101,7 +101,7 @@ describe('track tool', () => {
     expect(ops).toEqual([
       {
         op: 'addTracks',
-        tracks: [{ layer: 'F.Cu', width: 0.3, net: 'NET1', seg: { type: 'line', start: { x: 0, y: 0 }, end: { x: 4, y: 0 } } }],
+        tracks: [{ layer: 'F.Cu', width: 0.3, net: 'NET1', seg: { type: 'line', start: { x: 0, y: 0 }, end: { x: 4, y: 0 } }, locked: true }],
         vias: [],
       },
     ]);

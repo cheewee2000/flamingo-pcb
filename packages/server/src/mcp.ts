@@ -58,6 +58,8 @@ import { getDatasheet } from '@flamingo/parts';
 import type { JlcStock, PartInfo, SearchOpts } from '@flamingo/parts';
 import type { Doc } from './document.js';
 import type { RouteRunner } from './route.js';
+import type { PathRouter } from './pathrouter.js';
+import { formatCompleteNetsSummary, runCompleteNets } from './pathrouter.js';
 import { formatAutorouteSummary, runAutorouteBroadcast } from './autoroute.js';
 import { pngDimensions, renderPNGDetailed } from './screenshot.js';
 import { checkStock, stockCheckEnabled } from './stock.js';
@@ -96,6 +98,8 @@ export interface McpContext {
    * jar in the unit suite). Production wires up the real runner from route.ts.
    */
   route: RouteRunner;
+  /** Native path router (complete_nets, and autoroute's locked-net joins), injected like `route`. */
+  join: PathRouter;
 }
 
 // ---------------------------------------------------------------------------
@@ -1382,7 +1386,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
     'add_track',
     {
       description:
-        'Add a straight copper track (a single line segment; the underlying engine addTrack op also supports arcs, but this tool is line-segment-only for simplicity) to an existing net on a copper layer. Width defaults to the net\'s class trackWidth if omitted.',
+        'Add a straight copper track (a single line segment; the underlying engine addTrack op also supports arcs, but this tool is line-segment-only for simplicity) to an existing net on a copper layer. Width defaults to the net\'s class trackWidth if omitted. The track is locked: autoroute never rips it up or widens it, and routes only what its net still lacks (pass locked:false for a track the autorouter may replace).',
       inputSchema: {
         layer: layerIdSchema.describe('Copper layer for this track'),
         width: z
@@ -1393,9 +1397,10 @@ export function createMcpServer(ctx: McpContext): McpServer {
         net: z.string().describe('Net name this track belongs to (must already exist)'),
         start: pointSchema.describe('Track start point in mm'),
         end: pointSchema.describe('Track end point in mm'),
+        locked: z.boolean().optional().describe('Keep this track through autoroute (default true)'),
       },
     },
-    ({ layer, width, net, start, end }) => {
+    ({ layer, width, net, start, end, locked }) => {
       const netObj = ctx.doc.board.nets.find((n) => n.name === net);
       const netClass = netObj ? ctx.doc.board.netClasses.find((c) => c.name === netObj.class) : undefined;
       const track: Omit<Track, 'id'> = {
@@ -1403,6 +1408,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
         width: width ?? netClass?.trackWidth ?? 0.25,
         net,
         seg: { type: 'line', start, end },
+        ...(locked === false ? { locked: false } : {}),
       };
       const op: Op = { op: 'addTrack', track };
       return applyAndReport(
@@ -1417,7 +1423,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
     'add_via',
     {
       description:
-        "Add a via (a plated through-hole that joins copper layers) to an existing net. drill/diameter default from the net's class viaDrill/viaDiameter if omitted.",
+        "Add a via (a plated through-hole that joins copper layers) to an existing net. drill/diameter default from the net's class viaDrill/viaDiameter if omitted. The via is locked: autoroute never removes it (pass locked:false for one it may replace).",
       inputSchema: {
         x: z.number().describe('X position in mm'),
         y: z.number().describe('Y position in mm'),
@@ -1432,9 +1438,10 @@ export function createMcpServer(ctx: McpContext): McpServer {
           .positive()
           .optional()
           .describe("Via pad diameter in mm (default: the net's class viaDiameter)"),
+        locked: z.boolean().optional().describe('Keep this via through autoroute (default true)'),
       },
     },
-    ({ x, y, net, drill, diameter }) => {
+    ({ x, y, net, drill, diameter, locked }) => {
       const netObj = ctx.doc.board.nets.find((n) => n.name === net);
       const netClass = netObj ? ctx.doc.board.netClasses.find((c) => c.name === netObj.class) : undefined;
       const via: Omit<Via, 'id'> = {
@@ -1442,6 +1449,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
         drill: drill ?? netClass?.viaDrill ?? 0.3,
         diameter: diameter ?? netClass?.viaDiameter ?? 0.6,
         net,
+        ...(locked === false ? { locked: false } : {}),
       };
       const op: Op = { op: 'addVia', via };
       return applyAndReport(
@@ -1454,7 +1462,11 @@ export function createMcpServer(ctx: McpContext): McpServer {
 
   server.registerTool(
     'get_ratsnest',
-    { description: 'Get the current ratsnest (unrouted airwire) lines.', inputSchema: {} },
+    {
+      description:
+        'Get the current ratsnest (unrouted airwire) lines. Copper pours count as connections (they are filled on a working copy first), so this agrees with the unconnected-net check of run_drc.',
+      inputSchema: {},
+    },
     () => {
       const lines = ratsnest(ctx.doc.board);
       if (lines.length === 0) return textResult('No unrouted connections.');
@@ -1512,16 +1524,70 @@ export function createMcpServer(ctx: McpContext): McpServer {
     'unroute',
     {
       description:
-        'Remove routed tracks and vias. Give a net name to unroute just that net, or omit to unroute the whole board.',
+        'Remove routed tracks and vias. Give a net name to unroute just that net, or omit to unroute the whole board. Locked copper (drawn with add_track / add_via, or locked with set_locked) stays unless includeLocked is true.',
       inputSchema: {
         net: z.string().optional().describe('Net to unroute (omit to unroute all nets)'),
+        includeLocked: z.boolean().optional().describe('Also remove locked tracks and vias (default false)'),
       },
     },
-    ({ net }) => {
-      const op: Op = { op: 'unroute', net };
-      return applyAndReport(ctx, op, () =>
-        net ? `Unrouted net "${net}".` : 'Unrouted all nets.',
-      );
+    ({ net, includeLocked }) => {
+      const before = ctx.doc.board;
+      const op: Op = { op: 'unroute', net, ...(includeLocked ? { includeLocked: true } : {}) };
+      return applyAndReport(ctx, op, () => {
+        const b = ctx.doc.board;
+        const kept = [...b.tracks, ...b.vias].filter((it) => it.locked && (net === undefined || it.net === net)).length;
+        const gone = before.tracks.length + before.vias.length - b.tracks.length - b.vias.length;
+        return `${net ? `Unrouted net "${net}"` : 'Unrouted all nets'}: ${gone} item(s) removed${kept > 0 ? `, ${kept} locked item(s) kept (includeLocked:true removes them)` : ''}.`;
+      });
+    },
+  );
+
+  server.registerTool(
+    'set_locked',
+    {
+      description:
+        'Lock or unlock tracks and vias. Locked copper is never ripped up or widened by autoroute and is handed to Freerouting as fixed; when a net with locked copper has a loose pad, autoroute routes only the missing connection. Give item ids (from get_board_state), net names, or neither for every track and via on the board.',
+      inputSchema: {
+        locked: z.boolean().describe('true to lock, false to unlock'),
+        ids: z.array(z.string()).optional().describe('Track / via ids'),
+        nets: z.array(z.string()).optional().describe('Nets whose tracks and vias to lock or unlock'),
+      },
+    },
+    ({ locked, ids, nets }) => {
+      const op: Op = { op: 'setLocked', locked, ...(ids ? { ids } : {}), ...(nets ? { nets } : {}) };
+      return applyAndReport(ctx, op, () => {
+        const b = ctx.doc.board;
+        const n = [...b.tracks, ...b.vias].filter((it) => it.locked).length;
+        return `${locked ? 'Locked' : 'Unlocked'}; the board now has ${n} locked track(s) and via(s) of ${b.tracks.length + b.vias.length}.`;
+      });
+    },
+  );
+
+  server.registerTool(
+    'complete_nets',
+    {
+      description:
+        'Join the loose parts of nets with the native path router: each net\'s disconnected groups are joined, shortest gap first, around all other copper, pads, holes, keepouts and the board edge. Nothing existing is moved or removed, and a net already joined (pours count) is left alone. Use it to finish nets that are partly drawn by hand (a power rail with a loose feedback resistor), or whatever autoroute left split. Fast (seconds) and repeatable: the same board gives the same copper. Reports, for each net it could not finish, why and how close it got.',
+      inputSchema: {
+        nets: z.array(z.string()).optional().describe('Nets to complete (omit for every net still split)'),
+        layers: z.array(layerIdSchema).optional().describe('Copper layers new tracks may use (default: all). With one layer, no vias are placed.'),
+        width: z.number().positive().optional().describe("Track width in mm (default: each net's class trackWidth). Narrowed at pads thinner than it."),
+        viaDrill: z.number().positive().optional().describe("Via drill in mm (default: each net's class)"),
+        viaDiameter: z.number().positive().optional().describe("Via pad diameter in mm (default: each net's class)"),
+        clearance: z.number().positive().optional().describe("Copper clearance in mm (default: each net's class clearance; 0.02 mm is kept on top)"),
+        timeLimitMs: z.number().int().positive().optional().describe('Stop starting new joins after this long (default 60000)'),
+        nodeLimit: z.number().int().positive().optional().describe('How far one search may spread before giving up (default 4000000)'),
+        threads: z.number().int().positive().optional().describe('Worker threads (default: all cores; the result does not depend on it)'),
+        lock: z.boolean().optional().describe('Lock the copper laid so later autoroute calls keep it (default false)'),
+      },
+    },
+    async (args) => {
+      try {
+        const result = await runCompleteNets(ctx.doc, ctx.join, args);
+        return textResult(formatCompleteNetsSummary(result));
+      } catch (err) {
+        return errorResult(`complete_nets failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
     },
   );
 
@@ -1551,7 +1617,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
     'autoroute',
     {
       description:
-        'Autoroute the board with Freerouting. Give a list of nets to route only those (existing routes on other nets are respected as obstacles), or omit to route the whole board. Requires a Java runtime; the freerouting.jar is downloaded on first use.',
+        'Autoroute the board with Freerouting. Give a list of nets to route only those (existing routes on other nets are respected as obstacles and are never touched), or omit to route the whole board. Locked copper (add_track / add_via / set_locked) is never ripped up: a net that has some is left in place and only its missing connections are routed, at class width, by the native path router. A net its pour already joins is not routed. rerouteOnly redoes part of the board with the rest locked. If Freerouting hits the timeout the call fails and the board is left unchanged. Requires a Java runtime; the freerouting.jar is downloaded on first use.',
       inputSchema: {
         nets: z
           .array(z.string())
@@ -1567,15 +1633,30 @@ export function createMcpServer(ctx: McpContext): McpServer {
           .boolean()
           .optional()
           .describe('With nets: keep those nets\' existing tracks/vias (hand-placed fanout) as protected copper instead of unrouting them first'),
+        timeoutMs: z.number().int().positive().optional().describe('Stop Freerouting after this many ms and fail (default FLAMINGO_ROUTE_TIMEOUT_MS, else 300000)'),
+        threads: z.number().int().positive().optional().describe('Freerouting worker threads (default 1, which is what makes a run repeatable)'),
+        rerouteOnly: z
+          .object({
+            nets: z.array(z.string()).optional().describe('Reroute just these nets'),
+            region: z
+              .object({ x0: z.number(), y0: z.number(), x1: z.number(), y1: z.number() })
+              .optional()
+              .describe('Rectangle in mm (two opposite corners): only unlocked copper inside it is ripped up and rejoined'),
+          })
+          .optional()
+          .describe('Reroute part of the board (a set of nets, a rectangle, or those nets inside the rectangle) with everything else locked for this call'),
+        finish: z.boolean().optional().describe('Join what Freerouting leaves split with the path router (default true)'),
+        stitch: z.boolean().optional().describe('Stitch orphaned pour islands with vias at the end (default true)'),
       },
     },
-    async ({ nets, passes, keepExisting }) => {
+    async ({ nets, passes, keepExisting, timeoutMs, threads, rerouteOnly, finish, stitch }) => {
       try {
         const result = await runAutorouteBroadcast(
           ctx.doc,
           ctx.route,
-          { nets, passes, keepExisting },
+          { nets, passes, keepExisting, timeoutMs, threads, rerouteOnly, finish, stitch },
           (status) => ctx.doc.emitRouteStatus(status),
+          ctx.join,
         );
         return textResult(formatAutorouteSummary(result));
       } catch (err) {

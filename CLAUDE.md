@@ -14,7 +14,7 @@ node packages/server/dist/cli.js serve board.flamingo   # prints "Flamingo v0.1.
 
 - Serves the live UI at `http://localhost:4242`, streams board changes over
   `/ws`, and exposes the MCP endpoint at `/mcp`.
-- `.mcp.json` (repo root) wires the `flamingo` MCP server to `/mcp` — its **47
+- `.mcp.json` (repo root) wires the `flamingo` MCP server to `/mcp` — its **49
   tools are available only while the server is running**. Start the server
   first, then use the tools.
 - Port override: `FLAMINGO_PORT`. Autoroute timeout override:
@@ -66,8 +66,10 @@ node packages/server/dist/cli.js serve board.flamingo   # prints "Flamingo v0.1.
    to resize, drag the knob to rotate (Shift snaps 15°), Shift-click or box-
    select silk then ⌘G to group (⌘⇧G ungroups) -- in the 2D *and* 3D views.
    Drop an `.svg` onto the board to import it.
-5. **Route.** `autoroute` (Freerouting; `passes`, optional `nets`). `unroute` /
-   `get_ratsnest` to iterate.
+5. **Route.** `autoroute` (Freerouting; `passes`, optional `nets`).
+   `complete_nets` joins loose pads to their net (native path router).
+   `unroute` / `get_ratsnest` to iterate. See "Routing" below for what each
+   one will and will not touch.
 6. **Check.** `run_drc` returns violations as data (never a tool error).
 7. **Export.** `export_fab` writes `gerbers.zip` + `bom.csv` + `cpl.csv`
    (+ `board.render.svg`) for JLCPCB.
@@ -160,6 +162,52 @@ Search is **keyword/relevance-ranked, not parametric.** An exact or near-exact
 MPN (`0603WAF1002T5E`) or a specific LCSC id works far better than a parametric
 query like `"10k 0603"`. Prefer known-good LCSC ids when you have them, and
 always confirm stock + pads with `parts_get` before placing.
+
+## Routing: what touches what
+
+- **Locked copper.** Tracks and vias carry an optional `locked` flag. It is
+  set on anything added with `add_track` / `add_via` (pass `locked: false` to
+  opt out) and on tracks drawn in the UI; router output is unlocked.
+  `set_locked` changes it per item id, per net or for the whole board.
+  `unroute` keeps locked copper unless `includeLocked: true`.
+- **`autoroute` touches only the nets it is given** (all nets when none are
+  named): the first pass, the escape-width retry, the widen pass. Other nets'
+  copper is an obstacle and nothing else. It never rips up or widens locked
+  copper. A net that has locked copper is not routed by Freerouting (the DSN
+  declares every net, but copper comes back only for the nets being routed); its missing
+  connections are routed at class width by the path router. A net whose pour
+  already joins every pad is not routed at all.
+- **`keepExisting`** on `autoroute` keeps the target nets' unlocked copper
+  too: Freerouting gets it as protected wiring and adds what is missing.
+- **`rerouteOnly`** on `autoroute`: `{ nets }` redoes those nets; `{ region:
+  { x0, y0, x1, y1 } }` rips up only the unlocked copper inside the rectangle
+  and rejoins the nets it belonged to, leaving the rest of their copper where
+  it is; both together limit the rectangle to those nets.
+- **`complete_nets`** (`POST /api/complete`) never removes anything. For each
+  net it joins the disconnected groups, shortest gap first, around all other
+  copper, pads, holes, keepouts and the edge, on the `layers` given (default
+  all), at `width` (default class width, narrowed at thin pads). It reports,
+  for each net it could not finish, the reason and the nearest approach. Same
+  board in, same copper out, whatever the thread count. It is a Rust binary
+  (`packages/router`, `flamingo-router`: JSON on stdin, JSON on stdout);
+  `npm run build` builds it with cargo, or with docker's `rust` image when
+  there is no cargo. `FLAMINGO_ROUTER_BIN` points at a binary elsewhere.
+- **Pours count as connections** everywhere a net is asked "are you routed?":
+  `get_ratsnest`, `get_board_state`, the autoroute pipeline and `run_drc` all
+  give the same answer (pours are filled on a working copy; a 100 mm 4-layer
+  board takes about 2 s).
+- **Stitching vias** are checked against other nets' copper on every layer
+  they pass through, via keepouts and drilled holes, not only the two pours.
+- **A failed autoroute changes nothing.** The pipeline works on a copy and
+  commits once (one undo step); an edit made while it runs aborts it. If Freerouting hits the timeout (`timeoutMs`
+  per call, else `FLAMINGO_ROUTE_TIMEOUT_MS`) the call fails with the pass it
+  reached and how many connections were left; raise the timeout or lower
+  `passes`. Reaching the pass limit with nets still split is not an error:
+  they are in the reply as unrouted.
+- **Repeatable builds.** Item ids are derived from the item's content, so the
+  same ops give the same file. Freerouting (2.6.0) gives the same routes for
+  the same DSN; its run time varies with CPU load, its result does not. It
+  runs on one thread by default (`threads` per call, `FLAMINGO_ROUTE_THREADS`).
 
 ## Freerouting requirements
 

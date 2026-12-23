@@ -113,7 +113,7 @@ function tessellateArc(seg: Extract<PathSeg, { type: 'arc' }>): Point[] {
 }
 
 /** Tessellate any PathSeg into a polyline from start to end (inclusive). */
-function tessellateSeg(seg: PathSeg): Point[] {
+export function tessellateSeg(seg: PathSeg): Point[] {
   if (seg.type === 'line') return [seg.start, seg.end];
   return tessellateArc(seg);
 }

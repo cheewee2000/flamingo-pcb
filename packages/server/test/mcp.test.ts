@@ -114,6 +114,8 @@ const TOOL_NAMES = [
   'unroute',
   'widen_tracks',
   'autoroute',
+  'complete_nets',
+  'set_locked',
   'export_fab',
   'export_step',
   'export_schematic',
@@ -158,7 +160,7 @@ describe('MCP endpoint', () => {
     const { tools } = await client.listTools();
     const names = tools.map((t) => t.name).sort();
     expect(names).toEqual([...TOOL_NAMES].sort());
-    expect(tools).toHaveLength(47);
+    expect(tools).toHaveLength(49);
   });
 
   it('place_component (mocked part) then get_board_state reflects it', async () => {

@@ -103,6 +103,50 @@ describe('planZoneStitching', () => {
     expect(plan.unfixed).toHaveLength(0);
   });
 
+  describe('a via is a barrel through every layer (4-layer board)', () => {
+    const RADIUS = 0.3; // default class via 0.6
+    const CLEAR = 0.2; // default class clearance
+    /** makeBoard on 4 layers, with other-net In1.Cu tracks under the orphaned half: a comb at y = 2, 4 ... 18 (1 mm wide, so 1 mm slots a 0.6 mm via cannot use), less the rows in `open`. */
+    function innerBoard(open: number[]): Board {
+      const b = makeBoard();
+      b.copperLayers = 4;
+      b.rules = 'jlcpcb-4l';
+      for (let y = 2; y <= 18; y += 2) {
+        if (open.includes(y)) continue;
+        b.tracks.push({ id: `in1-${y}`, net: 'SIG', layer: 'In1.Cu', width: 1, seg: { type: 'line', start: { x: 20, y }, end: { x: 40, y } } });
+      }
+      return b;
+    }
+    const gapTo = (b: Board, at: { x: number; y: number }): number =>
+      Math.min(...b.tracks.filter((t) => t.layer === 'In1.Cu').map((t) => Math.abs(at.y - t.seg.start.y) - t.width / 2 - RADIUS));
+
+    it('keeps the stitching via clear of an inner-layer track of another net', () => {
+      const b = innerBoard([4]); // the only room is the 3 mm slot around y = 4
+      const plan = planZoneStitching(b);
+      expect(plan.vias).toHaveLength(1);
+      expect(gapTo(b, plan.vias[0].at)).toBeGreaterThanOrEqual(CLEAR);
+      expect(plan.vias[0].at.y).toBeGreaterThan(3);
+      expect(plan.vias[0].at.y).toBeLessThan(5);
+    });
+
+    it('plants nothing, and says so, when every spot would hit inner copper', () => {
+      const plan = planZoneStitching(innerBoard([]));
+      expect(plan.vias).toHaveLength(0);
+      expect(plan.unfixed).toHaveLength(1);
+    });
+
+    it('keeps out of via keepouts and away from drilled holes', () => {
+      const b = makeBoard();
+      b.keepouts.push({ id: 'k', layers: 'all', polygon: [{ x: 20, y: 0 }, { x: 40, y: 0 }, { x: 40, y: 12 }, { x: 20, y: 12 }], keepout: { copper: false, via: true } });
+      b.holes.push({ id: 'h', at: { x: 30, y: 15.5 }, drill: 3, padDiameter: 3, plated: false });
+      const plan = planZoneStitching(b);
+      expect(plan.vias).toHaveLength(1);
+      const at = plan.vias[0].at;
+      expect(at.y - RADIUS).toBeGreaterThan(12);
+      expect(Math.hypot(at.x - 30, at.y - 15.5) - 1.5 - 0.15).toBeGreaterThanOrEqual(0.5);
+    });
+  });
+
   it('ignores sub-threshold slivers but reports them', () => {
     const board = makeBoard();
     const plan = planZoneStitching(board, { minIslandArea: 1000 });

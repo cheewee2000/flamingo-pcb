@@ -14,11 +14,15 @@ import { generateBOM, generateCPL, generateGerbers, zipFiles } from '@flamingo/f
 import type { Model3d } from '@flamingo/parts';
 import { extractModel3d, fetchJlcStock, fetchPart, fetchSymbol, readCache, searchParts } from '@flamingo/parts';
 import { runAutorouteBroadcast } from './autoroute.js';
+import type { AutorouteOptions } from './autoroute.js';
+import type { CompleteNetsOptions } from './pathrouter.js';
 import { Doc } from './document.js';
 import type { McpContext, PartsApi } from './mcp.js';
 import { boardSearchRoots, createMcpServer, runDrcWithStock, symbolLoader } from './mcp.js';
 import type { RouteRunner } from './route.js';
 import { defaultRouteRunner } from './route.js';
+import type { PathRouter } from './pathrouter.js';
+import { defaultPathRouter, runCompleteNets } from './pathrouter.js';
 import type { ScreenshotOpts } from './screenshot.js';
 import { renderPNG } from './screenshot.js';
 import { exportStep, exportStepDetail, stepHasSolids } from './step.js';
@@ -293,7 +297,7 @@ async function handleApi(
   // drain it so the connection can be reused instead of stalling on unread data.
   const readsBody =
     method === 'POST' &&
-    (pathname === '/api/op' || pathname === '/api/route' || pathname === '/api/open');
+    (pathname === '/api/op' || pathname === '/api/route' || pathname === '/api/complete' || pathname === '/api/open');
   if (!readsBody) {
     req.resume();
   }
@@ -412,8 +416,31 @@ async function handleApi(
         return true;
       }
     }
-    const netsRaw = typeof body === 'object' && body !== null ? (body as { nets?: unknown }).nets : undefined;
-    const passesRaw = typeof body === 'object' && body !== null ? (body as { passes?: unknown }).passes : undefined;
+    const obj = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
+    const netsRaw = obj.nets;
+    const passesRaw = obj.passes;
+    const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((n) => typeof n === 'string');
+    const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+    for (const key of ['timeoutMs', 'threads'] as const) {
+      if (obj[key] !== undefined && !(num(obj[key]) && (obj[key] as number) > 0)) {
+        sendJSON(res, 400, { ok: false, error: `${key} must be a positive number` });
+        return true;
+      }
+    }
+    let rerouteOnly: AutorouteOptions['rerouteOnly'];
+    if (obj.rerouteOnly !== undefined) {
+      const ro = obj.rerouteOnly as { nets?: unknown; region?: Record<string, unknown> } | null;
+      const rg = ro?.region;
+      const okRegion = rg === undefined || (typeof rg === 'object' && rg !== null && num(rg.x0) && num(rg.y0) && num(rg.x1) && num(rg.y1));
+      if (typeof ro !== 'object' || ro === null || (ro.nets !== undefined && !isStrings(ro.nets)) || !okRegion) {
+        sendJSON(res, 400, { ok: false, error: 'rerouteOnly must be { nets?: string[], region?: { x0, y0, x1, y1 } }' });
+        return true;
+      }
+      rerouteOnly = {
+        ...(ro.nets ? { nets: ro.nets as string[] } : {}),
+        ...(rg ? { region: { x0: rg.x0 as number, y0: rg.y0 as number, x1: rg.x1 as number, y1: rg.y1 as number } } : {}),
+      };
+    }
     if (netsRaw !== undefined && !(Array.isArray(netsRaw) && netsRaw.every((n) => typeof n === 'string'))) {
       sendJSON(res, 400, { ok: false, error: 'nets must be an array of strings' });
       return true;
@@ -429,8 +456,14 @@ async function handleApi(
         {
           nets: netsRaw as string[] | undefined,
           passes: passesRaw as number | undefined,
+          timeoutMs: obj.timeoutMs as number | undefined,
+          threads: obj.threads as number | undefined,
+          rerouteOnly,
+          ...(typeof obj.finish === 'boolean' ? { finish: obj.finish } : {}),
+          ...(typeof obj.stitch === 'boolean' ? { stitch: obj.stitch } : {}),
         },
         (status) => doc.emitRouteStatus(status),
+        ctx.join,
       );
       sendJSON(res, 200, {
         ok: true,
@@ -443,6 +476,48 @@ async function handleApi(
     return true;
   }
 
+  if (method === 'POST' && pathname === '/api/complete') {
+    // Join the loose parts of nets with the native path router (the
+    // complete_nets MCP tool). Body: { nets?, layers?, width?, viaDrill?,
+    // viaDiameter?, clearance?, timeLimitMs?, nodeLimit?, threads?, lock? }.
+    const raw = await readBody(req);
+    let body: Record<string, unknown> = {};
+    if (raw) {
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error('not an object');
+        body = parsed as Record<string, unknown>;
+      } catch {
+        sendJSON(res, 400, { ok: false, error: 'invalid JSON body' });
+        return true;
+      }
+    }
+    const strings = (v: unknown): boolean => Array.isArray(v) && v.every((n) => typeof n === 'string');
+    for (const key of ['nets', 'layers']) {
+      if (body[key] !== undefined && !strings(body[key])) {
+        sendJSON(res, 400, { ok: false, error: `${key} must be an array of strings` });
+        return true;
+      }
+    }
+    const opts: Record<string, unknown> = {};
+    for (const key of ['nets', 'layers']) if (body[key] !== undefined) opts[key] = body[key];
+    for (const key of ['width', 'viaDrill', 'viaDiameter', 'clearance', 'slack', 'edgeClearance', 'grid', 'timeLimitMs', 'nodeLimit', 'threads']) {
+      if (body[key] === undefined) continue;
+      if (typeof body[key] !== 'number' || !Number.isFinite(body[key]) || (body[key] as number) < 0) {
+        sendJSON(res, 400, { ok: false, error: `${key} must be a number` });
+        return true;
+      }
+      opts[key] = body[key];
+    }
+    if (body.lock === true) opts.lock = true;
+    try {
+      const result = await runCompleteNets(doc, ctx.join, opts as CompleteNetsOptions);
+      sendJSON(res, 200, { ok: true, ...result, complete: result.incomplete.length === 0 });
+    } catch (err) {
+      sendJSON(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+    return true;
+  }
   if (method === 'GET' && pathname === '/api/export.schematic') {
     // The schematic generated from the netlist (export modal, "Schematic").
     // SVG by default; ?format=png for a raster copy.
@@ -855,6 +930,13 @@ export interface StartServerOptions {
   uiDistDir?: string;
   /** Freerouting runner for the autoroute MCP tool. Defaults to the real java/jar runner -- tests should inject a mock. */
   routeRunner?: RouteRunner;
+  /**
+   * Native path router for complete_nets and autoroute's joins. Defaults to
+   * the built flamingo-router binary -- except when `routeRunner` is injected
+   * (tests), where the default is "not available" so a mocked autoroute never
+   * depends on whether the binary happens to be built.
+   */
+  pathRouter?: PathRouter;
 }
 
 /**
@@ -871,6 +953,11 @@ export function startServer(
     projectDir: opts.projectDir ?? process.cwd(),
     partsApi: opts.partsApi ?? { fetchPart, searchParts, fetchStock: fetchJlcStock, fetchSymbol },
     route: opts.routeRunner ?? defaultRouteRunner,
+    join:
+      opts.pathRouter ??
+      (opts.routeRunner
+        ? { unavailable: () => 'no path router in this server', run: () => Promise.reject(new Error('no path router in this server')) }
+        : defaultPathRouter),
   };
   const uiDistDir = opts.uiDistDir ?? UI_DIST;
   const server = http.createServer(makeRequestListener(ctx, uiDistDir));

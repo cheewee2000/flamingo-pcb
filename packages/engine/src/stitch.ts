@@ -3,20 +3,34 @@
  * orphaned (no same-net pad, via, or track touches them) and plan stitching
  * vias that reconnect them through the opposite layer's *connected* pour.
  *
- * Placement safety comes from the pours themselves: a filled island already
- * respects clearance to every other-net item on its layer, so a via whose
- * copper stays ≥ its own radius inside BOTH islands' boundaries (the orphan
- * and the opposite-layer connected island) clears everything except other
- * vias — which are checked explicitly. Runs in rounds so an island that
+ * Placement: a filled island already respects clearance to every other-net
+ * item on ITS layer, so a via whose copper stays ≥ its own radius inside BOTH
+ * islands' boundaries (the orphan and the opposite-layer connected island)
+ * clears the outer layers. But a via is a barrel through every copper layer:
+ * each candidate is also checked against other nets' tracks, pads and vias on
+ * every layer of the board (the inner layers of a 4- or 6-layer board carry
+ * tracks the two outer pours know nothing about), against via keepouts, and
+ * against the drilled holes around it. Runs in rounds so an island that
  * becomes connected in round N can carry its neighbours in round N+1.
  */
 
 import type { Board, ComponentInst, Pad, PathSeg, Point, Via } from './types.js';
-import { componentTransformPoints } from './geometry.js';
+import {
+  allHoles,
+  bboxOf,
+  componentTransformPoints,
+  holeSlotCenterline,
+  padWorld,
+  polyIntersects,
+  segSegDistance,
+} from './geometry.js';
 import { fillAllZones } from './zonefill.js';
 import { pointInPolygon, polyGroupDistance, polyPolyDistance } from './geometry.js';
 import { buildCopperItems, circlePolygon } from './drc/drc.js';
 import { RULESETS } from './drc/rules.js';
+
+/** Slack added to every clearance a planned via is checked against, mm. */
+const VIA_MARGIN_MM = 0.02;
 
 export interface StitchOptions {
   /** Orphan islands smaller than this (mm²) are left alone. Default 2. */
@@ -229,8 +243,55 @@ export function planZoneStitching(board: Board, opts: StitchOptions = {}): Stitc
     return true;
   };
 
+  // Everything a via barrel can hit that the two outer pours do not already
+  // keep it clear of: other nets' copper on EVERY copper layer, via keepouts
+  // and drilled holes.
+  const clearanceOf = (net: string): number => {
+    const cls = board.nets.find((n) => n.name === net)?.class;
+    return board.netClasses.find((k) => k.name === cls)?.clearance ?? 0;
+  };
+  const copper = buildCopperItems(board)
+    .filter((it) => it.kind !== 'zone')
+    .map((it) => ({ net: it.net, polygon: it.polygon, bbox: bboxOf(it.polygon), clearance: it.net ? clearanceOf(it.net) : 0 }));
+  const viaKeepouts = board.keepouts.filter((k) => k.keepout.via);
+  const drills: { seg: PathSeg; d: number }[] = [];
+  for (const c of board.components) {
+    for (const pad of c.footprint.pads) {
+      if (!pad.drill) continue;
+      const at = padWorld(c, pad).at;
+      drills.push({ seg: { type: 'line', start: at, end: at }, d: pad.drill.diameter });
+    }
+  }
+  for (const h of allHoles(board)) {
+    const { start, end } = holeSlotCenterline(h);
+    drills.push({ seg: { type: 'line', start, end }, d: h.drill });
+  }
+  const viaFits = (p: Point, net: string, drill: number, diameter: number): boolean => {
+    const r = diameter / 2;
+    const disc = circlePolygon(p, r);
+    const own = clearanceOf(net);
+    for (const it of copper) {
+      if (it.net === net) continue;
+      const need = Math.max(rules.minClearance, own, it.clearance) + VIA_MARGIN_MM;
+      const reach = r + need;
+      if (p.x + reach < it.bbox.minX || p.x - reach > it.bbox.maxX || p.y + reach < it.bbox.minY || p.y - reach > it.bbox.maxY) continue;
+      if (polyPolyDistance(disc, it.polygon) < need) return false;
+    }
+    for (const k of viaKeepouts) {
+      if (pointInPolygon(p, k.polygon) || polyIntersects(disc, k.polygon)) return false;
+    }
+    const here: PathSeg = { type: 'line', start: p, end: p };
+    for (const d of drills) {
+      if (segSegDistance(here, d.seg) - (drill + d.d) / 2 < rules.holeToHole + VIA_MARGIN_MM) return false;
+    }
+    for (const v of [...board.vias, ...planned]) {
+      if (Math.hypot(v.at.x - p.x, v.at.y - p.y) - (drill + v.drill) / 2 < rules.holeToHole + VIA_MARGIN_MM) return false;
+    }
+    return true;
+  };
+
   /** Best via spot inside both islands (max combined boundary margin). */
-  const bestSpot = (a: Node, b: Node, diameter: number): { at: Point; margin: number } | null => {
+  const bestSpot = (a: Node, b: Node, drill: number, diameter: number): { at: Point; margin: number } | null => {
     const x0 = Math.max(a.bbox.x0, b.bbox.x0);
     const x1 = Math.min(a.bbox.x1, b.bbox.x1);
     const y0 = Math.max(a.bbox.y0, b.bbox.y0);
@@ -238,7 +299,7 @@ export function planZoneStitching(board: Board, opts: StitchOptions = {}): Stitc
     if (x1 <= x0 || y1 <= y0) return null;
     const need = diameter / 2 + extraMargin;
     const scan = (step: number): { at: Point; margin: number } | null => {
-      let best: { at: Point; margin: number } | null = null;
+      const fits: { at: Point; margin: number }[] = [];
       for (let x = x0 + step / 2; x <= x1; x += step) {
         for (let y = y0 + step / 2; y <= y1; y += step) {
           const p = { x, y };
@@ -246,10 +307,18 @@ export function planZoneStitching(board: Board, opts: StitchOptions = {}): Stitc
           const m = Math.min(boundaryMargin(p, a.isl), boundaryMargin(p, b.isl));
           if (m < need) continue;
           if (!viaClear(p, diameter, a.net)) continue;
-          if (!best || m > best.margin) best = { at: p, margin: m };
+          fits.push({ at: p, margin: m });
         }
       }
-      return best;
+      // Widest margin first (scan order breaks ties); the first that also
+      // clears every layer the barrel passes through wins. The via is planted
+      // at the 0.01 mm-rounded point, so that is the point checked.
+      fits.sort((p, q) => q.margin - p.margin);
+      for (const f of fits) {
+        const at = { x: Math.round(f.at.x * 100) / 100, y: Math.round(f.at.y * 100) / 100 };
+        if (viaFits(at, a.net, drill, diameter)) return f;
+      }
+      return null;
     };
     const coarse = Math.max(pitch, Math.sqrt(Math.max(0.01, (x1 - x0) * (y1 - y0)) / 2500));
     const found = scan(coarse);
@@ -289,7 +358,7 @@ export function planZoneStitching(board: Board, opts: StitchOptions = {}): Stitc
       if (nodes[v].isl.area < minArea) continue; // slivers: not worth a via
       let placed = false;
       for (const size of sizesFor(nodes[v].net)) {
-        const spot = bestSpot(nodes[u], nodes[v], size.diameter);
+        const spot = bestSpot(nodes[u], nodes[v], size.drill, size.diameter);
         if (!spot) continue;
         planned.push({
           id: `stitch-${planned.length}-${spot.at.x.toFixed(1)}x${spot.at.y.toFixed(1)}`,
